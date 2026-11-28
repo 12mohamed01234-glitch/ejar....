@@ -1,6 +1,8 @@
 import React from 'react';
 import { useI18n } from '../lib/i18n';
 
+export const BRAND_LOGO_SRC = '/ejar-logo.jpg';
+
 interface EjarLogoProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   showWordmark?: boolean;
@@ -22,7 +24,7 @@ export const EjarLogo: React.FC<EjarLogoProps> = ({
 
   const iconDimensions =
     size === 'xs'
-      ? 'w-6 h-6'
+      ? 'w-7 h-7'
       : size === 'sm'
       ? 'w-8 h-8'
       : size === 'lg'
@@ -44,11 +46,11 @@ export const EjarLogo: React.FC<EjarLogoProps> = ({
 
   return (
     <span className={`inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 select-none ${className}`}>
-      {/* Official Ejar Egypt Emblem */}
+      {/* Official Unified Ejar Egypt Emblem */}
       <img
-        src="/ejar-emblem.png"
-        alt={t('إيجار مصر', 'Rent Egypt')}
-        className={`${iconDimensions} rounded-full object-cover shrink-0 shadow-xs transition-transform`}
+        src={BRAND_LOGO_SRC}
+        alt={t('إيجار مصر', 'Ejar Egypt')}
+        className={`${iconDimensions} rounded-lg object-contain bg-white shrink-0 border border-slate-200/70 p-0.5 shadow-2xs transition-transform`}
       />
 
       {/* Unified Wordmark */}
@@ -76,4 +78,5 @@ export const EjarLogo: React.FC<EjarLogoProps> = ({
   );
 };
 
+export const BrandLogo = EjarLogo;
 export default EjarLogo;

@@ -28,6 +28,7 @@ import {
   upsertSupabaseElectronicContract,
 } from '../lib/supabase';
 import { useI18n } from '../lib/i18n';
+import { EjarLogo, BRAND_LOGO_SRC } from './EjarLogo';
 
 interface ElectronicContractModalProps {
   booking: BookingRecord;
@@ -475,9 +476,12 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
 <body>
   <div class="doc">
     <div class="header">
-      <div>
-        <div class="brand">منصة إيجار (مفتاح مصر) — عقد إيجار إلكتروني منظم</div>
-        <div class="sub">حالة العقد: <strong>${escapeHtml(statusText)}</strong> · تاريخ التحرير: ${escapeHtml(contract.startDateIso)}</div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <img src="${window.location.origin}${BRAND_LOGO_SRC}" alt="إيجار مصر" style="width:44px; height:44px; object-fit:contain; border-radius:8px; background:#ffffff; border:1px solid #e2e8f0; padding:2px;" />
+        <div>
+          <div class="brand">منصة إيجار مصر — عقد إيجار إلكتروني منظم</div>
+          <div class="sub">حالة العقد: <strong>${escapeHtml(statusText)}</strong> · تاريخ التحرير: ${escapeHtml(contract.startDateIso)}</div>
+        </div>
       </div>
       <div class="ref-box">
         <span class="label">الرقم المرجعي للعقد</span>
@@ -641,22 +645,25 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
       <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto shadow-2xl">
         {/* Sticky Modal Header */}
         <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1 font-bold text-blue-700">
-                <FileText className="w-4 h-4" />
-                <span>{t('العقد الإلكتروني المنظم', 'Electronic Lease Contract')}</span>
-              </span>
-              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${statusBadge.cls}`}>
-                {statusBadge.label}
-              </span>
-              <span className="font-mono text-[11px] font-bold text-slate-600">
-                {contract.contractReference}
-              </span>
+          <div className="flex items-center gap-3 min-w-0">
+            <EjarLogo size="sm" showWordmark={false} />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1 font-bold text-blue-700">
+                  <FileText className="w-4 h-4" />
+                  <span>{t('العقد الإلكتروني المنظم', 'Electronic Lease Contract')}</span>
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${statusBadge.cls}`}>
+                  {statusBadge.label}
+                </span>
+                <span className="font-mono text-[11px] font-bold text-slate-600">
+                  {contract.contractReference}
+                </span>
+              </div>
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 truncate mt-0.5">
+                {contract.apartmentTitle}
+              </h2>
             </div>
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 truncate mt-0.5">
-              {contract.apartmentTitle}
-            </h2>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
