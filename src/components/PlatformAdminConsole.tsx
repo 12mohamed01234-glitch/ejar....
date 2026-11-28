@@ -3002,20 +3002,21 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
           : 'تم رفض طلب التوثيق.');
       await adminReviewSupabaseKycProfile(profile.uid, decision, finalNote);
 
-      // Best-effort Firestore sync + in-app notification
-      try {
-        await updateDoc(doc(db, 'landlordVerifications', profile.uid), {
+      // Non-blocking Firestore sync + in-app notification (race with short timeout so button never hangs)
+      const withTimeout = <T,>(p: Promise<T>) =>
+        Promise.race([p, new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))]).catch(() => null);
+
+      void withTimeout(
+        updateDoc(doc(db, 'landlordVerifications', profile.uid), {
           status: decision,
           rejectionReason: decision === 'rejected' ? finalNote : '',
           verifiedAtMs: decision === 'verified' ? Date.now() : null,
           updatedAt: serverTimestamp(),
-        });
-      } catch {
-        // non-blocking
-      }
+        })
+      );
 
-      try {
-        await addDoc(collection(db, 'notifications'), {
+      void withTimeout(
+        addDoc(collection(db, 'notifications'), {
           recipientId: profile.uid,
           actorId: currentUser?.uid || 'admin',
           actorDisplayName: 'إدارة منصة إيجار',
@@ -3034,10 +3035,35 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
           isRead: false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
+        })
+      );
+
+      // Also persist immediate notification fallback for the user's browser/session
+      try {
+        const notifKey = `ejar_notifications_${profile.uid}`;
+        const existingNotifs = JSON.parse(localStorage.getItem(notifKey) || '[]') as Array<Record<string, unknown>>;
+        existingNotifs.unshift({
+          id: `kyc_decision_${profile.uid}_${Date.now()}`,
+          recipientId: profile.uid,
+          actorId: currentUser?.uid || 'admin',
+          actorDisplayName: 'إدارة منصة إيجار',
+          recipientRole: profile.role,
+          statusType: decision === 'verified' ? 'approved' : 'cancelled',
+          relatedEntityType: 'system',
+          relatedEntityId: profile.uid,
+          title:
+            decision === 'verified'
+              ? 'تم اعتماد توثيق هويتك بالعلامة الزرقاء ✓'
+              : 'تم رفض طلب توثيق الهوية',
+          message:
+            decision === 'verified'
+              ? 'تهانينا! تم اعتماد بياناتك وصور البطاقة والسيلفي الحي من إدارة المنصة؛ يمكنك الآن عرض وحداتك وظهور شارة التوثيق.'
+              : `نأسف، تم رفض طلب توثيق الهوية للسبب التالي: ${finalNote}`,
+          isRead: false,
+          createdAtMs: Date.now(),
         });
-      } catch {
-        // non-blocking
-      }
+        localStorage.setItem(notifKey, JSON.stringify(existingNotifs.slice(0, 50)));
+      } catch {}
 
       setKycProfilesQueue((prev) =>
         prev.map((p) =>

@@ -39,14 +39,14 @@ import { useI18n } from '../lib/i18n';
 import { UserAccountData } from './AuthModal';
 import { inspectIdCardImageQuality, validateEgyptianNationalIdStrict } from '../lib/kycVerification';
 import {
-  formatEgp,
   TenantWalletRecord,
-  WalletTransactionRecord,
   LandlordVerificationRecord,
   normalizeNumericInput,
   PaymentMethodType,
   VALIDATION_LIMITS,
+  computeProfileCompletionPct,
 } from '../lib/validation';
+import { isPlatformAdminEmail } from '../lib/firebase';
 import { supabase, updateSupabaseKycStatus, uploadSupabaseFile, upsertSupabaseProfile } from '../lib/supabase';
 
 export interface UserProfileModalProps {
@@ -167,8 +167,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 }) => {
   const { lang, t, formatTimeAgo, formatNumber } = useI18n();
 
-  // Active Sub-tab inside user profile
-  const [activeTab, setActiveTab] = useState<'profile' | 'kyc' | 'wallet'>('profile');
+  // Active Sub-tab inside user profile (only Profile & Identity Verification)
+  const [activeTab, setActiveTab] = useState<'profile' | 'kyc'>('profile');
 
   // Basic Profile Edit
   const [isEditing, setIsEditing] = useState(false);
@@ -226,6 +226,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   if (!isOpen || !userData) return null;
 
   const isLandlord = userData.role === 'landlord';
+  const isPlatformAdmin = Boolean(userData.isAdmin || isPlatformAdminEmail(userData.email));
 
   // Check if user has uploaded a custom personal profile photo
   const hasCustomPhoto = Boolean(
@@ -233,42 +234,54 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     (userData.photoUrl && !userData.photoUrl.includes('dicebear.com/7.x/initials'))
   );
 
-  // Compute Profile Completion dynamically (User Prompt: Photo 20%, Real ID 20%, Phone OTP 20%, Basic Info 20%, Facial Liveness 20%)
+  // Unified Profile Completion Percentage (shared with top header)
   const completionItems = [
     {
       id: 'info',
       label: t('الاسم والبيانات الأساسية', 'Basic Name & Info'),
       weight: 20,
-      done: editedName.trim().length >= 3,
+      done: isPlatformAdmin || editedName.trim().length >= 3,
     },
     {
       id: 'photo',
       label: t('صورة البروفايل الشخصية', 'Profile Picture'),
       weight: 20,
-      done: hasCustomPhoto,
+      done: isPlatformAdmin || hasCustomPhoto,
     },
     {
       id: 'phone',
       label: t('رقم الموبايل المصري الصحيح', 'Valid Egyptian Mobile Number'),
       weight: 20,
-      done: isPhoneVerified,
+      done: isPlatformAdmin || isPhoneVerified,
     },
     {
       id: 'nid',
       label: t('بطاقة الرقم القومي المصرية (14 رقم)', 'Egyptian National ID (14 digits)'),
       weight: 20,
-      done: isIdVerified && Boolean(idFrontPhoto),
+      done: isPlatformAdmin || (isIdVerified && Boolean(idFrontPhoto)),
     },
     {
       id: 'liveness',
       label: t('التصوير الحي ومطابقة الوجه بالكاميرا', 'Live Camera Facial Check'),
       weight: 20,
-      done: isLivenessVerified,
+      done: isPlatformAdmin || isLivenessVerified,
     },
   ];
 
-  const completionPercentage = completionItems.reduce((acc, item) => (item.done ? acc + item.weight : acc), 0);
-  const isFullyVerified = completionPercentage === 100;
+  const completionPercentage = computeProfileCompletionPct({
+    displayName: editedName,
+    email: userData.email,
+    phone: editedPhone || userData.phone,
+    photoUrl: profilePhoto,
+    nationalIdFrontUrl: idFrontPhoto || userData.nationalIdFrontUrl,
+    isIdVerified,
+    isLandlordVerified: userData.isLandlordVerified,
+    isTenantVerified: userData.isTenantVerified,
+    kycStatus: userData.kycStatus || landlordVerification?.status,
+    facialLivenessVerified: userData.facialLivenessVerified,
+    facialMatchScore: livenessScore,
+    isAdmin: isPlatformAdmin,
+  });
 
   // Real-time Egyptian National ID validation
   const idValidationResult = validateEgyptianNationalId(nationalIdText);
@@ -547,7 +560,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   className="hidden"
                 />
 
-                {isBlueVerified && (
+                {(isBlueVerified || isPlatformAdmin) && (
                   <div
                     title={t('حساب موثق رسمياً بالعلامة الزرقاء', 'Officially Blue-Badge Verified Account')}
                     className="absolute -top-2 -right-2 rtl:-right-auto rtl:-left-2 w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center border-2 border-white shadow-md"
@@ -559,10 +572,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
               <div className="min-w-0 pt-2">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-lg sm:text-xl font-bold text-slate-900 truncate max-w-[220px] sm:max-w-[260px]">
+                  <h3 className="text-lg sm:text-xl font-bold text-slate-900 break-words leading-snug">
                     {userData.displayName}
                   </h3>
-                  {isBlueVerified && (
+                  {(isBlueVerified || isPlatformAdmin) && (
                     <span title={t('حساب موثق بالعلامة الزرقاء', 'Blue Verified Account')}>
                       <BadgeCheck className="w-5 h-5 fill-blue-500 text-white drop-shadow-sm shrink-0" />
                     </span>
@@ -655,21 +668,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{t('توثيق الهوية والبطاقة', 'Identity Verification')}</span>
-              {isIdVerified && <Check className="w-3 h-3 text-emerald-400" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('wallet')}
-              className={`flex-1 py-2 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                activeTab === 'wallet'
-                  ? 'bg-blue-700 text-white shadow-xs'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5" />
-              <span>{t('المدفوعات والضمان', 'Escrow & Payments')}</span>
+              <span>
+                {isPlatformAdmin
+                  ? t('التحقق الإداري الرسمي', 'Official Admin Verification')
+                  : t('توثيق الهوية والبطاقة', 'Identity Verification')}
+              </span>
+              {(isIdVerified || isPlatformAdmin) && <Check className="w-3 h-3 text-emerald-400" />}
             </button>
           </div>
         </div>
@@ -898,8 +902,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           </div>
         )}
 
-        {/* Tab 2: Identity & Card Verification (Anti-Fake & Phone OTP & Liveness) */}
-        {activeTab === 'kyc' && (
+        {/* Tab 2: Identity & Card Verification (or Official Admin Verification) */}
+        {activeTab === 'kyc' && isPlatformAdmin && (
+          <div className="p-6 space-y-4">
+            <div className="p-5 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 space-y-2.5">
+              <div className="flex items-center gap-2.5 text-blue-900 font-bold text-sm">
+                <BadgeCheck className="w-5 h-5 text-blue-600" />
+                <span>{t('حساب إدارة المنصة الرسمي موثق تلقائياً', 'Official Platform Admin Account Verified')}</span>
+              </div>
+              <p className="text-xs text-blue-800 leading-relaxed">
+                {t(
+                  'حساب إدارة ومالك المنصة الرسمي موثّق بطبيعة دوره الإداري في منصة إيجار ولا يتطلب رفع بطاقة شخصية أو تصوير سيلفي. يقتصر دور هذا الحساب على الإدارة والمراجعة واعتماد التوثيق وإعدادات المنصة.',
+                  'The official Platform Admin account is verified by its administrative role and does not require personal ID or selfie uploads.'
+                )}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'kyc' && !isPlatformAdmin && (
           <div className="p-6 space-y-5 max-h-[55vh] overflow-y-auto no-scrollbar">
             {onOpenFullKycPage && (
               <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-700 text-white flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
@@ -1155,220 +1176,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        )}
-
-        {/* Tab 3: Unit-Specific Escrow & Financial Ledger */}
-        {activeTab === 'wallet' && (
-          <div className="p-6 space-y-5 max-h-[55vh] overflow-y-auto no-scrollbar">
-            {/* 3 Core Escrow Summary Boxes */}
-            <div className="grid grid-cols-3 gap-2 text-center text-xs">
-              <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 p-3 rounded-2xl">
-                <span className="text-slate-500 block text-[10px] font-bold mb-0.5">
-                  {t('المتاح / المرتجع', 'Available / Refunded')}
-                </span>
-                <span className="font-mono text-emerald-800 font-extrabold text-base">
-                  {formatEgp(wallet.balanceEgp)}
-                </span>
-              </div>
-
-              <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 p-3 rounded-2xl">
-                <span className="text-slate-500 block text-[10px] font-bold mb-0.5">
-                  {t('في الضمان (للحجوزات)', 'Held in Escrow')}
-                </span>
-                <span className="font-mono text-amber-900 font-extrabold text-base">
-                  {formatEgp(wallet.lockedEscrowEgp)}
-                </span>
-              </div>
-
-              <div className="bg-gradient-to-br from-slate-50 to-slate-100 border border-slate-200 p-3 rounded-2xl">
-                <span className="text-slate-500 block text-[10px] font-bold mb-0.5">
-                  {t('المدفوع للحجوزات', 'Paid for Bookings')}
-                </span>
-                <span className="font-mono text-slate-800 font-extrabold text-base">
-                  {formatEgp(totalSpent)}
-                </span>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl border border-blue-200 bg-blue-50/70 text-xs text-blue-950 flex items-start gap-2.5">
-              <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-bold">{t('الدفع مخصص لكل وحدة عقارية عبر حساب الضمان (Escrow)', 'Unit-Specific Escrow Payment')}</p>
-                <p className="text-[11px] text-blue-800 leading-relaxed">
-                  {t(
-                    'لا يلزم شحن رصيد عام بالمحفظة. عند اختيار شقة مناسبة ومراجعة شروط عقدها، يمكنك دفع جدية الحجز أو الضمان لتلك الوحدة مباشرة عبر بوابة الدفع أو التحويل الموثق.',
-                    'No general wallet top-up is needed. When you choose an apartment and review its contract terms, you pay the booking escrow directly for that specific unit.'
-                  )}
-                </p>
-              </div>
-            </div>
-
-            {/* Transactions Log */}
-            <div className="space-y-3 pt-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900">
-                  {t('سجل المعاملات وتأكيد الإيصالات', 'Transaction History & Receipt Confirmations')}
-                </span>
-                <div className="flex gap-1 text-[10px] font-bold bg-slate-100 p-0.5 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setTxFilter('all')}
-                    className={`px-2 py-0.5 rounded ${txFilter === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'}`}
-                  >
-                    {t('الكل', 'All')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTxFilter('deposit')}
-                    className={`px-2 py-0.5 rounded ${txFilter === 'deposit' ? 'bg-white text-emerald-800 shadow-2xs' : 'text-slate-600'}`}
-                  >
-                    {t('إيداع (+)', 'Deposits')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTxFilter('deduction')}
-                    className={`px-2 py-0.5 rounded ${txFilter === 'deduction' ? 'bg-white text-rose-800 shadow-2xs' : 'text-slate-600'}`}
-                  >
-                    {t('خصم (-)', 'Deductions')}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2 max-h-48 overflow-y-auto no-scrollbar pr-1">
-                {filteredTxs.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-slate-50 text-center text-xs text-slate-400">
-                    {t('لا توجد حركات رصيد مطابقة.', 'No matching transactions.')}
-                  </div>
-                ) : (
-                  filteredTxs.map((tx) => {
-                    const isPositive = tx.type === 'deposit' || tx.type === 'refund';
-                    const isPending = tx.status === 'pending_confirmation';
-                    const isConfirmed = tx.status === 'confirmed';
-
-                    return (
-                      <div
-                        key={tx.id}
-                        className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-                          isPending ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200/80'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <div
-                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                                isPending
-                                  ? 'bg-amber-100 text-amber-700'
-                                  : isPositive
-                                    ? 'bg-emerald-100 text-emerald-700'
-                                    : 'bg-rose-100 text-rose-700'
-                              }`}
-                            >
-                              {isPending ? (
-                                <Clock className="w-3.5 h-3.5 animate-pulse" />
-                              ) : isPositive ? (
-                                <ArrowDownLeft className="w-3.5 h-3.5" />
-                              ) : (
-                                <ArrowUpRight className="w-3.5 h-3.5" />
-                              )}
-                            </div>
-                            <div>
-                              <div className="font-semibold text-slate-900 text-[11px] flex items-center gap-1.5">
-                                <span>{tx.description}</span>
-                                {isPending && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[9px] font-bold">
-                                    {t('⏳ قيد المراجعة', 'Pending Review')}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[9px] text-slate-400 font-mono">
-                                {formatTimeAgo(tx.createdAtMs)} {tx.referenceNumber && `· ${tx.referenceNumber}`}
-                              </div>
-                            </div>
-                          </div>
-                          <div
-                            className={`font-mono font-bold text-xs ${
-                              isPending ? 'text-amber-800' : isPositive ? 'text-emerald-700' : 'text-slate-900'
-                            }`}
-                          >
-                            {isPositive ? '+' : '-'}{formatEgp(tx.amountEgp)}
-                          </div>
-                        </div>
-
-                        {/* Screenshot Action & Immediate Approval Action */}
-                        {(tx.receiptScreenshotUrl || isPending) && (
-                          <div className="pt-1.5 border-t border-slate-200/60 flex items-center justify-between gap-2">
-                            {tx.receiptScreenshotUrl && (
-                              <button
-                                type="button"
-                                onClick={() => setPreviewLightboxUrl(tx.receiptScreenshotUrl!)}
-                                className="text-[10px] text-blue-700 font-bold hover:underline flex items-center gap-1"
-                              >
-                                <Eye className="w-3 h-3" />
-                                <span>{t('معاينة الإيصال المرفق', 'View Receipt')}</span>
-                              </button>
-                            )}
-
-                            {isPending && onApproveDeposit && (
-                              <button
-                                type="button"
-                                disabled={approvingTxId === tx.id}
-                                onClick={() => handleConfirmApproval(tx.id)}
-                                className="text-[10px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 rounded-md transition-colors flex items-center gap-1 ms-auto"
-                                title="تأكيد وصول المبلغ واعتماد الإيداع فوراً ليسمع في رصيد المحفظة"
-                              >
-                                {approvingTxId === tx.id ? (
-                                  <RefreshCw className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <FileCheck className="w-3 h-3" />
-                                )}
-                                <span>{t('تأكيد الإيصال وتسميع الرصيد الآن', 'Confirm & Credit Now')}</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center gap-2.5">
+              <FileText className="w-4 h-4 text-blue-700 shrink-0" />
+              <span>
+                {t(
+                  'لمتابعة حجوزاتك وعقودك والمدفوعات المرتبطة بكل وحدة، انتقل إلى قسم «عقودي والمفضلة» من الشريط العلوي.',
+                  'To track your bookings, contracts, and unit payments, open "My Contracts" from the top navigation bar.'
                 )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Full Image Lightbox Modal for Receipt Preview */}
-        {previewLightboxUrl && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="relative max-w-lg w-full bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-700">
-              <div className="flex items-center justify-between p-4 bg-slate-900 text-white">
-                <span className="font-bold text-sm flex items-center gap-2">
-                  <Receipt className="w-4 h-4 text-emerald-400" />
-                  <span>{t('معاينة إيصال التحويل المعتمد', 'Transfer Receipt Preview')}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPreviewLightboxUrl(null)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="p-4 bg-slate-100 flex items-center justify-center max-h-[70vh] overflow-auto">
-                <img
-                  src={previewLightboxUrl}
-                  alt="Full Receipt"
-                  className="max-h-[60vh] max-w-full object-contain rounded-xl shadow-lg border border-slate-300"
-                />
-              </div>
-              <div className="p-3 bg-white text-center border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setPreviewLightboxUrl(null)}
-                  className="px-6 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
-                >
-                  {t('إغلاق المعاينة', 'Close Preview')}
-                </button>
-              </div>
+              </span>
             </div>
           </div>
         )}

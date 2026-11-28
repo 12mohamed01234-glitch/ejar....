@@ -630,7 +630,12 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
       return;
     }
 
-    if (!kycGateChecks.allPassed) {
+    if (isAdmin) {
+      setErrorMsg(t('الحساب الرسمي لإدارة المنصة مخصص للإدارة والمراجعة فقط.', 'Platform Admin account cannot publish listings.'));
+      return;
+    }
+
+  if (!kycGateChecks.allPassed) {
       setErrorMsg(
         t(
           'لا يمكن نشر الوحدة قبل إتمام توثيق الهوية والبطاقة والكاميرا الحية ومطابقة الوجه بالكامل.',
@@ -892,89 +897,7 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
   };
 
   if (!currentUser) {
-    if (!kycGateChecks.allPassed) {
-    const checklist = [
-      {
-        ok: kycGateChecks.hasBasicInfo,
-        label: t('استكمال البيانات الأساسية (الاسم الرباعي، الرقم القومي، رقم الموبايل)', 'Complete basic profile (Legal name, 14-digit ID, mobile)'),
-      },
-      {
-        ok: kycGateChecks.hasIdCards,
-        label: t('رفع صورتي بطاقة الرقم القومي (الوجه والظهر)', 'Upload National ID card photos (front & back)'),
-      },
-      {
-        ok: kycGateChecks.hasLiveCameraAndFaceMatch,
-        label: t('إتمام التصوير الحي بالكاميرا من زوايا متعددة ومطابقة الوجه مع البطاقة', 'Complete multi-angle live camera liveness & face-to-ID match'),
-      },
-      {
-        ok: kycGateChecks.isVerifiedStatus,
-        label: t('اعتماد حالة التوثيق للمالك على المنصة', 'Verified landlord status approved on platform'),
-      },
-    ];
-
     return (
-      <div className="max-w-2xl mx-auto px-4 py-10">
-        <div className="bg-white rounded-3xl border border-amber-200 shadow-sm p-6 sm:p-8 space-y-5">
-          <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-              <Camera className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="inline-block text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full mb-1">
-                {t('خطوة إلزامية قبل عرض أي وحدة', 'Mandatory Step Before Listing')}
-              </span>
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
-                {landlordVerification?.status === 'pending_review'
-                  ? t('طلب توثيقك قيد المراجعة الإدارية حالياً', 'Your Verification Request Is Pending Review')
-                  : landlordVerification?.status === 'rejected'
-                    ? t('تم رفض طلب التوثيق — يرجى التعديل وإعادة الإرسال', 'Verification Rejected — Please Update & Resubmit')
-                    : t('يجب إتمام توثيق الهوية والكاميرا الحية أولاً', 'Complete Identity & Live Camera Verification First')}
-              </h2>
-              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                {landlordVerification?.rejectionReason
-                  ? landlordVerification.rejectionReason
-                  : t(
-                      'حفاظاً على أمان المستأجرين ومصداقية الإعلانات، لا يُسمح بعرض أو نشر أي وحدة عقارية إلا بعد استكمال بياناتك ورفع البطاقة وإتمام التصوير الحي ومطابقة الوجه واعتماد الحالة.',
-                      'To protect tenants and listing integrity, units can only be listed after completing your ID upload, multi-angle live camera liveness, face match, and verification approval.'
-                    )}
-              </p>
-            </div>
-          </div>
-
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
-            {checklist.map((item, idx) => (
-              <div key={idx} className="flex items-center gap-2.5 text-xs">
-                {item.ok ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                )}
-                <span className={item.ok ? 'text-emerald-900 font-semibold' : 'text-slate-800 font-bold'}>
-                  {item.label}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <span className="text-[11px] text-slate-500">
-              {t('نشر الوحدات مجاني 100% للمالك بعد التوثيق.', 'Listing properties is 100% free for verified landlords.')}
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenLandlordKyc?.()}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors"
-            >
-              <UserCheck className="w-4 h-4" />
-              <span>{t('استكمال توثيق الهوية والكاميرا الحية الآن', 'Verify Identity & Live Camera Now')}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
       <div className="max-w-xl mx-auto px-4 py-14">
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-8 text-center space-y-4">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 text-blue-700 flex items-center justify-center">
@@ -996,6 +919,34 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
           >
             {t('تسجيل الدخول / إنشاء حساب', 'Sign In / Create Account')}
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isAdmin) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-10">
+        <div className="bg-white rounded-3xl border border-blue-200 shadow-sm p-6 sm:p-8 space-y-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <span className="inline-block text-[11px] font-bold text-blue-800 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                {t('حساب إدارة المنصة الرسمي', 'Official Platform Admin Account')}
+              </span>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                {t('حساب الإدارة مخصص للتحكم والمراجعة فقط', 'Admin Account Is Reserved for Platform Management')}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {t(
+                  'الحساب الرسمي لمالك/إدارة المنصة موثق بطبيعة دوره الإداري ويقتصر على مراجعة الطلبات، اعتماد التوثيق، إدارة العقود، والإعدادات. نشر الوحدات العقارية متاح فقط عبر حسابات الملاك العادية الموثقة.',
+                  'The official Platform Admin account is dedicated to review, verification approvals, contracts, and settings. Property listings are exclusively published by regular verified landlord accounts.'
+                )}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     );

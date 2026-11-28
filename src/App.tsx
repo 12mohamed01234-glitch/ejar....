@@ -90,6 +90,7 @@ import {
   normalizePlatformSettings,
   normalizeRentalRequestRecord,
   normalizeWalletRecord,
+  computeProfileCompletionPct,
   hasCompleteBasicProfile,
   isUserFullyVerifiedForBadge,
 } from './lib/validation';
@@ -760,28 +761,32 @@ export function App() {
     }
   }, [activeTab, isAdmin]);
 
-  // Compute profile completion percentage dynamically (Anti-fake ID, Phone OTP, Liveness, Info)
+  // Compute profile completion percentage dynamically using shared single source of truth
   const profileCompletionPct = useMemo(() => {
-    let count = 0;
-    const name = userAccountData?.displayName || currentUser?.displayName || '';
-    if (name.trim().length >= 3) count += 1;
-    const isPhone = Boolean(myLandlordVerification);
-    if (isPhone) count += 1;
-    const isId =
-      Boolean(myLandlordVerification) ||
-      Boolean(myTenantVerificationData) ||
-      Boolean(myKycData?.status === 'approved') ||
-      Boolean(userAccountData?.isLandlordVerified) ||
-      Boolean(userAccountData?.isTenantVerified);
-    if (isId) count += 1;
-    const isLiveness =
-      Boolean(myLandlordVerification?.facialMatchScore) ||
-      Boolean(myKycData?.facialMatchScore);
-    if (isLiveness) count += 1;
-    return count * 25;
-  }, [userAccountData, currentUser, myLandlordVerification, myTenantVerificationData, myKycData, isProfileModalOpen]);
+    return computeProfileCompletionPct({
+      displayName: userAccountData?.displayName || currentUser?.displayName,
+      email: userAccountData?.email || currentUser?.email,
+      phone: userAccountData?.phone || myLandlordVerification?.ownerPhone,
+      photoUrl: userAccountData?.photoUrl || currentUser?.photoURL,
+      nationalIdFrontUrl:
+        myLandlordVerification?.nationalIdFrontUrl ||
+        userAccountData?.nationalIdFrontUrl ||
+        myKycData?.idFrontPhotoUrl,
+      isIdVerified: Boolean(
+        myLandlordVerification?.status === 'verified' ||
+          myKycData?.status === 'approved' ||
+          userAccountData?.kycStatus === 'verified'
+      ),
+      isLandlordVerified: userAccountData?.isLandlordVerified,
+      isTenantVerified: userAccountData?.isTenantVerified,
+      kycStatus: userAccountData?.kycStatus || myLandlordVerification?.status || myKycData?.status,
+      facialLivenessVerified: userAccountData?.facialLivenessVerified,
+      facialMatchScore: myLandlordVerification?.facialMatchScore || myKycData?.facialMatchScore || userAccountData?.facialMatchScore,
+      isAdmin,
+    });
+  }, [userAccountData, currentUser, myLandlordVerification, myKycData, isAdmin]);
 
-  // Blue badge verified status: strictly requires basic profile (name, email, valid phone) + ID & live camera face match + official approval
+  // Blue badge verified status: strictly requires basic profile (name, email, valid phone) + ID & live camera face match + official approval (or Platform Admin role)
   const isBlueVerified = useMemo(() => {
     const kycHasIdAndLiveness = Boolean(
       myKycData &&
@@ -800,8 +805,9 @@ export function App() {
       kycStatus: userAccountData?.kycStatus || myLandlordVerification?.status || myKycData?.status || null,
       hasKycIdAndLiveness: kycHasIdAndLiveness,
       tenantVerificationStatus: myTenantVerification?.verificationStatus,
+      isAdmin,
     });
-  }, [myKycData, myTenantVerification, userAccountData, currentUser, myLandlordVerification]);
+  }, [myKycData, myTenantVerification, userAccountData, currentUser, myLandlordVerification, isAdmin]);
 
   const showToast = useCallback((msg: string) => {
     setToastBanner(msg);
@@ -3082,8 +3088,17 @@ export function App() {
       setIsAuthModalOpen(true);
       return;
     }
+    if (isAdmin) {
+      showToast(
+        t(
+          'الحساب الرسمي لإدارة المنصة مخصص للإدارة والمراجعة فقط؛ نشر الوحدات متاح لحسابات الملاك العادية الموثقة.',
+          'The Platform Admin account is reserved for platform management; listings are published by regular verified landlord accounts.'
+        )
+      );
+      return;
+    }
     setActiveTab('list_unit');
-  }, [effectiveUser, showToast, t]);
+  }, [effectiveUser, isAdmin, showToast, t]);
 
   const handleStartBooking = useCallback(
     (apt: ApartmentRecord) => {
@@ -3138,17 +3153,19 @@ export function App() {
                   {t('خريطة الوحدات', 'Explore Map')}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleOpenListingWizard}
-                  className={`py-5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === 'list_unit'
-                      ? 'border-blue-700 text-blue-700'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {t('اعرض وحدتك', 'List Your Unit')}
-                </button>
+                {!isAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleOpenListingWizard}
+                    className={`py-5 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === 'list_unit'
+                        ? 'border-blue-700 text-blue-700'
+                        : 'border-transparent text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {t('اعرض وحدتك', 'List Your Unit')}
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -3240,8 +3257,8 @@ export function App() {
                           <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-blue-500 rounded-full border-2 border-white" />
                         ) : null}
                       </div>
-                      <div className="flex flex-col text-start">
-                        <span className="max-w-[120px] truncate font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
+                      <div className="flex flex-col text-start min-w-0">
+                        <span className="font-bold text-slate-900 group-hover:text-blue-700 transition-colors whitespace-normal leading-tight">
                           {userAccountData?.displayName || currentUser?.displayName || currentUser?.email?.split('@')[0]}
                         </span>
                         <div className="flex items-center gap-1.5">
@@ -3902,9 +3919,7 @@ export function App() {
           {/* Mobile Sticky Bottom Tab Navigation */}
           <nav
             aria-label={t('تنقل الجوال', 'Mobile Navigation')}
-            className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 grid ${
-              isAdmin ? 'grid-cols-5' : 'grid-cols-4'
-            } h-16`}
+            className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 grid grid-cols-4 h-16"
           >
             <button
               type="button"
@@ -3916,16 +3931,18 @@ export function App() {
               <MapIcon className="w-4 h-4" />
               <span>{t('الخريطة', 'Explore')}</span>
             </button>
-            <button
-              type="button"
-              onClick={handleOpenListingWizard}
-              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
-                activeTab === 'list_unit' ? 'text-blue-700' : 'text-slate-500'
-              }`}
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>{t('اعرض وحدتك', 'List Unit')}</span>
-            </button>
+            {!isAdmin && (
+              <button
+                type="button"
+                onClick={handleOpenListingWizard}
+                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
+                  activeTab === 'list_unit' ? 'text-blue-700' : 'text-slate-500'
+                }`}
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>{t('اعرض وحدتك', 'List Unit')}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab('my_contracts')}

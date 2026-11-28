@@ -94,6 +94,51 @@ export function hasCompleteBasicProfile(params: {
   return nameOk && emailOk && phoneOk;
 }
 
+import { isPlatformAdminEmail } from './firebase';
+
+export function computeProfileCompletionPct(params: {
+  displayName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  photoUrl?: string | null;
+  nationalIdFrontUrl?: string | null;
+  isIdVerified?: boolean;
+  isLandlordVerified?: boolean;
+  isTenantVerified?: boolean;
+  kycStatus?: string | null;
+  facialLivenessVerified?: boolean;
+  facialMatchScore?: number | null;
+  isAdmin?: boolean;
+}): number {
+  if (params.isAdmin || (params.email && isPlatformAdminEmail(params.email))) {
+    return 100;
+  }
+  const hasName = String(params.displayName || '').trim().length >= 3;
+  const hasCustomPhoto = Boolean(
+    params.photoUrl && !String(params.photoUrl).includes('dicebear.com/7.x/initials')
+  );
+  const hasPhone = VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(String(params.phone || '').trim());
+  const hasId = Boolean(
+    params.nationalIdFrontUrl &&
+      (params.isIdVerified ||
+        params.isLandlordVerified ||
+        params.isTenantVerified ||
+        params.kycStatus === 'verified' ||
+        params.kycStatus === 'approved')
+  );
+  const hasLiveness = Boolean(
+    params.facialLivenessVerified || (params.facialMatchScore ?? 0) > 0
+  );
+
+  let score = 0;
+  if (hasName) score += 20;
+  if (hasCustomPhoto) score += 20;
+  if (hasPhone) score += 20;
+  if (hasId) score += 20;
+  if (hasLiveness) score += 20;
+  return score;
+}
+
 export function isUserFullyVerifiedForBadge(params: {
   displayName?: string | null;
   email?: string | null;
@@ -104,7 +149,11 @@ export function isUserFullyVerifiedForBadge(params: {
   kycStatus?: string | null;
   hasKycIdAndLiveness?: boolean;
   tenantVerificationStatus?: VerificationStatus | null;
+  isAdmin?: boolean;
 }): boolean {
+  if (params.isAdmin || (params.email && isPlatformAdminEmail(params.email))) {
+    return true;
+  }
   if (
     params.landlordVerification?.status === 'pending_review' ||
     params.landlordVerification?.status === 'rejected' ||

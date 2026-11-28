@@ -84,7 +84,12 @@ export default async function handler(
     const nationalIdNumber = String(body.nationalIdNumber || '').replace(/\D/g, '');
     const usedLiveCamera = Boolean(body.usedLiveCamera);
 
-    const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    const apiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY ||
+      ''
+    ).trim();
     const idParts = parseDataUrlParts(body.idFrontDataUrl);
     const selfieParts = parseDataUrlParts(body.selfieDataUrl);
 
@@ -97,11 +102,11 @@ export default async function handler(
         nameMatched: false,
         nameMatchRatio: 0,
         nationalIdMatched: false,
-        faceMatchScore: usedLiveCamera ? 78 : 65,
+        faceMatchScore: 0,
         autoApproved: false,
         recommendedStatus: 'pending_review',
         reasonAr: !apiKey
-          ? 'تم حفظ مستنداتك وصورة التحقق بنجاح — يُحال الطلب للمراجعة اليدوية من الإدارة لعدم تفعيل القراءة الآلية للبطاقات على الخادم.'
+          ? 'تم حفظ مستنداتك وصورة التحقق بنجاح — يُحال الطلب للمراجعة اليدوية من الإدارة لعدم ضبط مفتاح GEMINI_API_KEY في إعدادات الخادم.'
           : 'تعذر قراءة بيانات البطاقة آلياً — يُحال الطلب للمراجعة اليدوية من الإدارة.',
         reasonEn:
           'Documents saved successfully and queued for admin review (automatic ID OCR unavailable).',
@@ -131,22 +136,36 @@ Rules:
       parts.push({ inlineData: selfieParts });
     }
 
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
-    );
+    const callGemini = async (modelName: string) =>
+      fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+        }
+      );
+
+    let geminiRes = await callGemini('gemini-2.5-flash');
+    if (!geminiRes.ok && (geminiRes.status === 404 || geminiRes.status === 400)) {
+      geminiRes = await callGemini('gemini-2.0-flash');
+    }
 
     if (!geminiRes.ok) {
+      const errBody = await geminiRes.text().catch(() => '');
+      console.warn('[api/kyc/analyze] Gemini error:', geminiRes.status, errBody.slice(0, 300));
+      const detailReasonAr =
+        geminiRes.status === 401 || geminiRes.status === 403
+          ? 'مفتاح خدمة القراءة الآلية (GEMINI_API_KEY) غير صالح أو مقيد الصلاحيات — يُحال الطلب للمراجعة اليدوية.'
+          : geminiRes.status === 429
+            ? 'تم تجاوز الحد اللحظي لخدمة القراءة الآلية — تم توجيه الطلب للمراجعة اليدوية.'
+            : `تعذر الاتصال بخدمة القراءة الآلية (رمز ${geminiRes.status}) — تم توجيه الطلب للمراجعة اليدوية من الإدارة.`;
       return sendJson(res, 200, {
         ocrAvailable: false,
         isRealEgyptianId: false,
@@ -155,19 +174,22 @@ Rules:
         nameMatched: false,
         nameMatchRatio: 0,
         nationalIdMatched: false,
-        faceMatchScore: usedLiveCamera ? 76 : 60,
+        faceMatchScore: 0,
         autoApproved: false,
         recommendedStatus: 'pending_review',
-        reasonAr:
-          'تم استلام الصور بنجاح — تعذر الاتصال بخدمة القراءة الآلية حالياً، لذلك تم توجيه الطلب للمراجعة اليدوية من الإدارة.',
-        reasonEn: 'Queued for manual admin review (OCR service unavailable).',
+        reasonAr: detailReasonAr,
+        reasonEn: `Queued for manual admin review (OCR HTTP ${geminiRes.status}).`,
       });
     }
 
     const geminiJson = (await geminiRes.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
-    const rawText = geminiJson.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    const rawText = (geminiJson.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
     const parsed = JSON.parse(rawText) as {
       isRealEgyptianId?: boolean;
       extractedName?: string;
@@ -187,16 +209,21 @@ Rules:
       isRealId &&
       usedLiveCamera &&
       nameComp.matched &&
-      (!extractedIdDigits || nationalIdMatched) &&
+      nationalIdMatched &&
       faceScore >= 75;
 
-    let reasonAr = 'تم التحقق الآلي من البطاقة ومطابقة الاسم والوجه بنجاح ✓';
-    let reasonEn = 'ID card, name match, and facial comparison passed automatically.';
+    let reasonAr = 'تم التحقق الآلي من البطاقة ومطابقة الرقم القومي والاسم والوجه بنجاح ✓';
+    let reasonEn = 'ID card, 14-digit National ID, name match, and facial comparison passed automatically.';
 
     if (!isRealId) {
       reasonAr =
-        'لم يتم التعرف بوضوح على صورة بطاقة رقم قومي مصرية صالحة — تم توجيه الطلب للمراجعة اليدوية (pending_review).';
+        'لم يتم التعرف بوضوح على صورة بطاقة رقم قومي مصرية صالحة — تم توجيه الطلب للمراجعة اليدوية.';
       reasonEn = 'Valid Egyptian National ID was not clearly detected — queued for review.';
+    } else if (!nationalIdMatched) {
+      reasonAr = extractedIdDigits
+        ? `الرقم القومي المقروء من البطاقة (${extractedIdDigits}) لا يطابق الرقم القومي المدخل (${nationalIdNumber}) — لا يمكن الاعتماد التلقائي وتم توجيه الطلب للمراجعة اليدوية.`
+        : 'تعذر قراءة الـ 14 رقماً من صورة البطاقة لمطابقتها مع الرقم القومي المدخل — تم توجيه الطلب للمراجعة اليدوية.';
+      reasonEn = '14-digit National ID on card did not match entered ID or could not be read — queued for manual review.';
     } else if (!nameComp.matched) {
       reasonAr = extractedName
         ? `الاسم المدخل (${inputName}) لا يطابق الاسم المقروء من البطاقة (${extractedName}) — تم تحويل الطلب للمراجعة اليدوية من الإدارة.`
