@@ -85,6 +85,11 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
       additionalClauses?: string[];
       penaltyClauses?: string[];
       exactAddress?: string;
+      landlordName?: string;
+      landlordPhone?: string;
+      landlordNationalId?: string;
+      landlordSignedName?: string;
+      landlordSignedAtMs?: number;
     } | null = null;
     try {
       const rawTpl = localStorage.getItem(`ejar_unit_contract_template_${booking.apartmentId}`);
@@ -112,12 +117,19 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
       tenantNationalId: userRoleInBooking === 'tenant' ? currentUserNationalId : undefined,
       landlordId: booking.landlordId,
       landlordName:
+        unitTemplate?.landlordName ||
         booking.landlordDisplayName ||
         apartment?.ownerDisplayName ||
         (userRoleInBooking === 'landlord' ? currentUserName : 'المؤجر / المالك'),
       landlordPhone:
-        apartment?.ownerPhone || (userRoleInBooking === 'landlord' ? currentUserPhone : undefined),
-      landlordNationalId: userRoleInBooking === 'landlord' ? currentUserNationalId : undefined,
+        unitTemplate?.landlordPhone ||
+        apartment?.ownerPhone ||
+        (userRoleInBooking === 'landlord' ? currentUserPhone : undefined),
+      landlordNationalId:
+        unitTemplate?.landlordNationalId ||
+        (userRoleInBooking === 'landlord' ? currentUserNationalId : undefined),
+      landlordSignedName: unitTemplate?.landlordSignedName,
+      landlordSignedAtMs: unitTemplate?.landlordSignedAtMs,
       monthlyRentEgp: rentEgp,
       leaseMonths: booking.leaseMonths || booking.unitsCount || 1,
       rentalUnit: booking.rentalUnit ?? 'month',
@@ -132,7 +144,7 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
         unitTemplate?.penaltyClauses && unitTemplate.penaltyClauses.length > 0
           ? unitTemplate.penaltyClauses
           : DEFAULT_PENALTY_CLAUSES,
-      status: 'draft',
+      status: unitTemplate?.landlordSignedAtMs ? 'pending_signatures' : 'draft',
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
     };
@@ -299,6 +311,10 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
       const nowMs = Date.now();
       const next: ElectronicContractRecord = {
         ...contract,
+        tenantName:
+          userRoleInBooking === 'tenant' ? signerName : contract.tenantName,
+        landlordName:
+          userRoleInBooking === 'landlord' ? signerName : contract.landlordName,
         tenantSignedAtMs:
           userRoleInBooking === 'tenant' ? nowMs : contract.tenantSignedAtMs,
         tenantSignedName:
@@ -495,9 +511,9 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
     </div>
 
     <div class="section">
-      <h3 class="section-title">أولاً: التمهيد وبيانات الأطراف</h3>
+      <h3 class="section-title">أولاً: بيانات المؤجر (المالك) وتوقيعه</h3>
       <p style="margin:0 0 8px 0;">
-        إنه في يوم <strong>${escapeHtml(contract.startDateIso)}</strong>، تم الاتفاق والتراضي بين كل من الطرفين الآتي بيانهما:
+        إنه في يوم <strong>${escapeHtml(contract.startDateIso)}</strong>، حُرر هذا العقد الإلكتروني المنظم بين المالك والمستأجر الموضحة بياناتهما:
       </p>
       <div class="grid-2">
         <div class="field">
@@ -506,17 +522,16 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
           <span>الهاتف: ${escapeHtml(pdfLandlordPhone)}</span><br/>
           <span>الرقم القومي: ${escapeHtml(pdfLandlordNationalId)}</span>
         </div>
-        <div class="field">
-          <span class="label">الطرف الثاني (المستأجر)</span>
-          <span class="val">${escapeHtml(contract.tenantName)}</span><br/>
-          <span>الهاتف: ${escapeHtml(pdfTenantPhone)}</span><br/>
-          <span>الرقم القومي: ${escapeHtml(pdfTenantNationalId)}</span>
+        <div class="sig-box ${isPaidBooking && contract.landlordSignedAtMs ? 'sig-ok' : ''}">
+          <span class="label">توقيع / إمضاء المؤجر (المالك)</span>
+          <span class="val">${escapeHtml(pdfLandlordSig)}</span><br/>
+          <span style="font-size:11px; color:#475569;">وقت الاعتماد: ${escapeHtml(isPaidBooking ? formatTime(contract.landlordSignedAtMs) : 'بانتظار إتمام الدفع')}</span>
         </div>
       </div>
     </div>
 
     <div class="section">
-      <h3 class="section-title">ثانياً: وصف الوحدة ومواصفاتها</h3>
+      <h3 class="section-title">ثانياً: مواصفات الوحدة والقيمة الإيجارية والمدة</h3>
       <div class="grid-2">
         <div class="field">
           <span class="label">اسم الوحدة ونوعها</span>
@@ -528,14 +543,10 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
         </div>
       </div>
       <div class="field" style="margin-top:6px;">
-        <span class="label">المواصفات الفنية</span>
+        <span class="label">المواصفات الفنية الكاملة</span>
         <span class="val">${escapeHtml(contract.unitSpecsSummary)}</span>
       </div>
-    </div>
-
-    <div class="section">
-      <h3 class="section-title">ثالثاً: القيمة الإيجارية والمدة والضمان</h3>
-      <div class="grid-2">
+      <div class="grid-2" style="margin-top:8px; padding-top:8px; border-top:1px solid #e2e8f0;">
         <div class="field">
           <span class="label">قيمة الإيجار الشهري</span>
           <span class="val">${escapeHtml(formatEgp(contract.monthlyRentEgp))} ج.م</span>
@@ -556,38 +567,34 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
     </div>
 
     <div class="section">
-      <h3 class="section-title">رابعاً: التزامات المؤجر والمستأجر</h3>
+      <h3 class="section-title">ثالثاً: الشروط والأحكام الأساسية وشروط المالك والجزاءات</h3>
+      <strong style="font-size:12px; color:#0f172a;">١. الشروط والأحكام الأساسية للمنصة:</strong>
       <ul>
         <li>يلتزم المؤجر بتمكين المستأجر من الانتفاع الكامل والهادئ بالعين المؤجرة طوال مدة العقد، وتسليمها مطابقةً للمواصفات المعلنة.</li>
         <li>يلتزم المستأجر بسداد القيمة الإيجارية في مواعيدها، والمحافظة على العين ومحتوياتها، وعدم إجراء تعديلات جوهرية أو تأجير من الباطن دون موافقة كتابية.</li>
       </ul>
-    </div>
-
-    <div class="section">
-      <h3 class="section-title">خامساً: الشروط الإضافية المتفق عليها</h3>
+      <strong style="font-size:12px; color:#0f172a; display:block; margin-top:8px;">٢. الشروط الإضافية المعتمدة من المالك:</strong>
       <ul>
         ${contract.additionalClauses.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}
       </ul>
-    </div>
-
-    <div class="section">
-      <h3 class="section-title">سادساً: بنود المخالفة والشروط الجزائية</h3>
+      <strong style="font-size:12px; color:#991b1b; display:block; margin-top:8px;">٣. بنود المخالفة والشروط الجزائية:</strong>
       <ul>
         ${contract.penaltyClauses.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}
       </ul>
     </div>
 
     <div class="section">
-      <h3 class="section-title">سابعاً: التوقيع الإلكتروني واعتماد الطرفين</h3>
+      <h3 class="section-title">رابعاً: بيانات المستأجر وتوقيعه / إمضاؤه</h3>
       ${!isPaidBooking ? `<div class="notice" style="margin-bottom:8px;">التوقيع الإلكتروني النهائي محجوب مؤقتاً حتى إتمام الدفع أونلاين وتأكيد الحجز.</div>` : ''}
       <div class="grid-2">
-        <div class="sig-box ${isPaidBooking && contract.landlordSignedAtMs ? 'sig-ok' : ''}">
-          <span class="label">توقيع المؤجر (الطرف الأول)</span>
-          <span class="val">${escapeHtml(pdfLandlordSig)}</span><br/>
-          <span style="font-size:11px; color:#475569;">وقت التوقيع: ${escapeHtml(isPaidBooking ? formatTime(contract.landlordSignedAtMs) : 'بانتظار إتمام الدفع')}</span>
+        <div class="field">
+          <span class="label">الطرف الثاني (المستأجر)</span>
+          <span class="val">${escapeHtml(contract.tenantName)}</span><br/>
+          <span>الهاتف: ${escapeHtml(pdfTenantPhone)}</span><br/>
+          <span>الرقم القومي: ${escapeHtml(pdfTenantNationalId)}</span>
         </div>
         <div class="sig-box ${isPaidBooking && contract.tenantSignedAtMs ? 'sig-ok' : ''}">
-          <span class="label">توقيع المستأجر (الطرف الثاني)</span>
+          <span class="label">توقيع / إمضاء المستأجر</span>
           <span class="val">${escapeHtml(pdfTenantSig)}</span><br/>
           <span style="font-size:11px; color:#475569;">وقت التوقيع: ${escapeHtml(isPaidBooking ? formatTime(contract.tenantSignedAtMs) : 'بانتظار إتمام الدفع')}</span>
         </div>
@@ -719,10 +726,10 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
             </div>
           ) : (
             <>
-              {/* 1. Parties Data */}
+              {/* 1. Top Section: Landlord Info & Signature */}
               <div className="border border-slate-200 rounded-2xl p-4 space-y-3">
                 <h3 className="text-sm font-extrabold text-slate-900 border-b border-slate-100 pb-2">
-                  {t('أولاً: بيانات الأطراف', '1. Parties Information')}
+                  {t('أولاً: بيانات المالك (المؤجر) وتوقيعه', '1. Landlord Info & Signature')}
                 </h3>
 
                 {/* Pre-payment masking notice */}
@@ -731,8 +738,8 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                     <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                     <span>
                       {t(
-                        'بيانات التواصل الحساسة (رقم الهاتف والرقم القومي) للطرف الآخر محجوبة حتى إتمام الدفع أونلاين — تظهر تلقائياً فور إتمام الحجز.',
-                        'The other party\'s sensitive contact data (phone & national ID) is hidden until online payment is completed — revealed automatically after booking is confirmed.'
+                        'بيانات التواصل الحساسة (رقم الهاتف والرقم القومي) والعنوان التفصيلي والتوقيع النهائي محجوبة حتى إتمام الدفع أونلاين — تظهر تلقائياً فور إتمام الحجز.',
+                        'Sensitive contact data (phone & national ID), exact address, and final signature are hidden until online payment is completed — revealed automatically after booking.'
                       )}
                     </span>
                   </div>
@@ -745,7 +752,6 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                     </span>
                     <div className="font-bold text-slate-900">{contract.landlordName}</div>
                     <div className="grid grid-cols-1 gap-1.5">
-                      {/* Landlord phone: editable only by landlord after payment; masked for tenant pre-payment */}
                       {userRoleInBooking === 'landlord' ? (
                         <input
                           type="text"
@@ -754,7 +760,7 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                           onChange={(e) =>
                             setContract((prev) => ({ ...prev, landlordPhone: e.target.value }))
                           }
-                          placeholder={t('رقم الهاتف', 'Phone number')}
+                          placeholder={t('رقم الهاتف (اختياري)', 'Phone number (optional)')}
                           className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono disabled:bg-slate-100"
                         />
                       ) : isPaidBooking ? (
@@ -766,7 +772,6 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                           {MASKED_TEXT}
                         </div>
                       )}
-                      {/* Landlord national ID */}
                       {userRoleInBooking === 'landlord' ? (
                         <input
                           type="text"
@@ -775,7 +780,7 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                           onChange={(e) =>
                             setContract((prev) => ({ ...prev, landlordNationalId: e.target.value }))
                           }
-                          placeholder={t('الرقم القومي (اختياري / 14 رقم)', 'National ID (optional)')}
+                          placeholder={t('الرقم القومي (14 رقم)', 'National ID (14 digits)')}
                           className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono disabled:bg-slate-100"
                         />
                       ) : isPaidBooking ? (
@@ -790,55 +795,33 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                     </div>
                   </div>
 
-                  <div className="bg-slate-50 rounded-xl p-3 space-y-2 border border-slate-200">
-                    <span className="text-[11px] font-bold text-emerald-700 block">
-                      {t('الطرف الثاني (المستأجر)', 'Second Party (Tenant)')}
-                    </span>
-                    <div className="font-bold text-slate-900">{contract.tenantName}</div>
-                    <div className="grid grid-cols-1 gap-1.5">
-                      {/* Tenant phone: editable only by tenant after payment; masked for landlord pre-payment */}
-                      {userRoleInBooking === 'tenant' ? (
-                        <input
-                          type="text"
-                          disabled={isLocked}
-                          value={contract.tenantPhone || ''}
-                          onChange={(e) =>
-                            setContract((prev) => ({ ...prev, tenantPhone: e.target.value }))
-                          }
-                          placeholder={t('رقم الهاتف', 'Phone number')}
-                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono disabled:bg-slate-100"
-                        />
-                      ) : isPaidBooking ? (
-                        <div className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-700">
-                          {contract.tenantPhone || t('غير مدرج', 'Not provided')}
-                        </div>
-                      ) : (
-                        <div className="px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-xs font-mono text-amber-800 select-none">
-                          {MASKED_TEXT}
-                        </div>
-                      )}
-                      {/* Tenant national ID */}
-                      {userRoleInBooking === 'tenant' ? (
-                        <input
-                          type="text"
-                          disabled={isLocked}
-                          value={contract.tenantNationalId || ''}
-                          onChange={(e) =>
-                            setContract((prev) => ({ ...prev, tenantNationalId: e.target.value }))
-                          }
-                          placeholder={t('الرقم القومي (اختياري / 14 رقم)', 'National ID (optional)')}
-                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono disabled:bg-slate-100"
-                        />
-                      ) : isPaidBooking ? (
-                        <div className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-700">
-                          {contract.tenantNationalId || t('غير مدرج', 'Not provided')}
-                        </div>
-                      ) : (
-                        <div className="px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-xs font-mono text-amber-800 select-none">
-                          {MASKED_TEXT}
-                        </div>
-                      )}
+                  <div
+                    className={`rounded-xl p-3 border flex flex-col justify-between ${
+                      isPaidBooking && contract.landlordSignedAtMs
+                        ? 'bg-emerald-50 border-emerald-300'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-bold text-slate-800">{t('توقيع / إمضاء المالك', 'Landlord Signature')}</span>
+                        {isPaidBooking && contract.landlordSignedAtMs ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        ) : (
+                          <Clock className="w-4 h-4 text-amber-500" />
+                        )}
+                      </div>
+                      <div className="font-bold text-slate-900">
+                        {!isPaidBooking
+                          ? MASKED_TEXT
+                          : contract.landlordSignedName || t('بانتظار التوقيع', 'Awaiting signature')}
+                      </div>
                     </div>
+                    {isPaidBooking && contract.landlordSignedAtMs && (
+                      <div className="text-[11px] text-slate-600 mt-1">
+                        {new Date(contract.landlordSignedAtMs).toLocaleString('ar-EG')}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1022,12 +1005,93 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                 </div>
               </div>
 
-              {/* 4. Electronic Signatures */}
+              {/* 4. Bottom Section: Tenant Data & Electronic Signature */}
               <div className="border border-slate-200 rounded-2xl p-4 space-y-4">
                 <h3 className="text-sm font-extrabold text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
                   <PenTool className="w-4 h-4 text-blue-700" />
-                  <span>{t('رابعاً: التوقيع الإلكتروني واعتماد العقد', '4. Electronic Signatures')}</span>
+                  <span>{t('رابعاً: بيانات المستأجر والتوقيع الإلكتروني واعتماد العقد', '4. Tenant Info & Electronic Signature')}</span>
                 </h3>
+
+                {/* Tenant Data Card */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="bg-slate-50 rounded-xl p-3 space-y-2 border border-slate-200">
+                    <span className="text-[11px] font-bold text-emerald-700 block">
+                      {t('الطرف الثاني (المستأجر)', 'Second Party (Tenant)')}
+                    </span>
+                    <div className="font-bold text-slate-900">{contract.tenantName}</div>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {userRoleInBooking === 'tenant' ? (
+                        <input
+                          type="text"
+                          disabled={isLocked}
+                          value={contract.tenantPhone || ''}
+                          onChange={(e) =>
+                            setContract((prev) => ({ ...prev, tenantPhone: e.target.value }))
+                          }
+                          placeholder={t('رقم الهاتف المصري', 'Phone number')}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono disabled:bg-slate-100"
+                        />
+                      ) : isPaidBooking ? (
+                        <div className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-700">
+                          {contract.tenantPhone || t('غير مدرج', 'Not provided')}
+                        </div>
+                      ) : (
+                        <div className="px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-xs font-mono text-amber-800 select-none">
+                          {MASKED_TEXT}
+                        </div>
+                      )}
+                      {userRoleInBooking === 'tenant' ? (
+                        <input
+                          type="text"
+                          disabled={isLocked}
+                          value={contract.tenantNationalId || ''}
+                          onChange={(e) =>
+                            setContract((prev) => ({ ...prev, tenantNationalId: e.target.value }))
+                          }
+                          placeholder={t('الرقم القومي (14 رقم)', 'National ID (14 digits)')}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono disabled:bg-slate-100"
+                        />
+                      ) : isPaidBooking ? (
+                        <div className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-700">
+                          {contract.tenantNationalId || t('غير مدرج', 'Not provided')}
+                        </div>
+                      ) : (
+                        <div className="px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-xs font-mono text-amber-800 select-none">
+                          {MASKED_TEXT}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className={`rounded-xl p-3 border flex flex-col justify-between ${
+                      isPaidBooking && contract.tenantSignedAtMs
+                        ? 'bg-emerald-50 border-emerald-300'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-bold text-slate-800">{t('توقيع / إمضاء المستأجر', 'Tenant Signature')}</span>
+                        {isPaidBooking && contract.tenantSignedAtMs ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        ) : (
+                          <Clock className="w-4 h-4 text-amber-500" />
+                        )}
+                      </div>
+                      <div className="font-bold text-slate-900">
+                        {!isPaidBooking
+                          ? MASKED_TEXT
+                          : contract.tenantSignedName || t('بانتظار التوقيع', 'Awaiting signature')}
+                      </div>
+                    </div>
+                    {isPaidBooking && contract.tenantSignedAtMs && (
+                      <div className="text-[11px] text-slate-600 mt-1">
+                        {new Date(contract.tenantSignedAtMs).toLocaleString('ar-EG')}
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 {!isPaidBooking ? (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3 text-amber-950">
@@ -1049,58 +1113,6 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div
-                        className={`rounded-xl p-3 border ${
-                          contract.landlordSignedAtMs
-                            ? 'bg-emerald-50 border-emerald-300'
-                            : 'bg-slate-50 border-slate-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-bold text-slate-800">{t('توقيع المؤجر (المالك)', 'Landlord Signature')}</span>
-                          {contract.landlordSignedAtMs ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          ) : (
-                            <Clock className="w-4 h-4 text-amber-500" />
-                          )}
-                        </div>
-                        <div className="font-bold text-slate-900">
-                          {contract.landlordSignedName || t('بانتظار التوقيع', 'Awaiting signature')}
-                        </div>
-                        {contract.landlordSignedAtMs && (
-                          <div className="text-[11px] text-slate-600 mt-0.5">
-                            {new Date(contract.landlordSignedAtMs).toLocaleString('ar-EG')}
-                          </div>
-                        )}
-                      </div>
-
-                      <div
-                        className={`rounded-xl p-3 border ${
-                          contract.tenantSignedAtMs
-                            ? 'bg-emerald-50 border-emerald-300'
-                            : 'bg-slate-50 border-slate-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-bold text-slate-800">{t('توقيع المستأجر', 'Tenant Signature')}</span>
-                          {contract.tenantSignedAtMs ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                          ) : (
-                            <Clock className="w-4 h-4 text-amber-500" />
-                          )}
-                        </div>
-                        <div className="font-bold text-slate-900">
-                          {contract.tenantSignedName || t('بانتظار التوقيع', 'Awaiting signature')}
-                        </div>
-                        {contract.tenantSignedAtMs && (
-                          <div className="text-[11px] text-slate-600 mt-0.5">
-                            {new Date(contract.tenantSignedAtMs).toLocaleString('ar-EG')}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
                     {!hasCurrentUserSigned && (
                       <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 space-y-3">
                         <div>

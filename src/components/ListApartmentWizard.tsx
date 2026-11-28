@@ -661,12 +661,6 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
     }
 
     const step3Errs: Record<string, string> = {};
-    if (!isAdmin && !titleDeedFile && !landlordVerification?.ownershipDocUrl) {
-      step3Errs.titleDeedFile = t(
-        'يرجى رفع مستند إثبات الملكية أو عقد الإيجار الموثق.',
-        'Please upload the property title deed or ownership proof.'
-      );
-    }
     if (!isAdmin && !utilityBillFile) {
       step3Errs.utilityBillFile = t(
         'يرجى رفع صورة إيصال مرافق حديث (كهرباء / غاز / مياه).',
@@ -677,8 +671,8 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
       setFieldErrors(step3Errs);
       setErrorMsg(
         t(
-          'يرجى رفع المستندات المطلوبة أدناه قبل نشر الوحدة.',
-          'Please upload the required ownership documents below before publishing.'
+          'يرجى رفع إيصال المرافق الحديث قبل نشر الوحدة.',
+          'Please upload the recent utility bill below before publishing.'
         )
       );
       return;
@@ -865,6 +859,11 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
             penaltyClauses: contractPenaltyClauses,
             exactAddress: exactAddress.trim(),
             digitalSignatureName: digitalSignatureName.trim(),
+            landlordName: safeOwnerName,
+            landlordPhone: ownerPhone.trim(),
+            landlordNationalId: nationalIdNumber.trim(),
+            landlordSignedName: digitalSignatureName.trim(),
+            landlordSignedAtMs: Date.now(),
             createdAtMs: Date.now(),
           })
         );
@@ -2251,10 +2250,10 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
               />
             </div>
 
-            <div className={`border rounded-xl p-3.5 space-y-2 ${fieldErrors.titleDeedFile ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'}`}>
+            <div className="border border-slate-200 rounded-xl p-3.5 space-y-2">
               <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                 <FileCheck2 className="w-4 h-4 text-blue-700" />
-                <span>{t('عقد الملكية / التوكيل الرسمي *', 'Title Deed Document *')}</span>
+                <span>{t('عقد الملكية / التوكيل الرسمي (اختياري)', 'Title Deed Document (Optional)')}</span>
               </div>
               <input
                 type="file"
@@ -2265,14 +2264,17 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
                 }}
                 className="text-xs text-slate-600 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-800 file:font-semibold"
               />
-              {landlordVerification?.ownershipDocUrl && !titleDeedFile && (
-                <p className="text-[11px] text-emerald-700 font-semibold">
-                  {t('✓ تم ربط مستند الملكية الموثق من حسابك تلقائياً (يمكنك تغييره أو متابعة النشر)', '✓ Verified ownership doc linked from your KYC profile')}
-                </p>
-              )}
-              {fieldErrors.titleDeedFile && (
-                <p className="text-[11px] font-semibold text-rose-600">{fieldErrors.titleDeedFile}</p>
-              )}
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                {landlordVerification?.ownershipDocUrl && !titleDeedFile
+                  ? t(
+                      '✓ مستند الملكية الموثق مربوط تلقائياً من ملفك، كما تم توليد مسودة العقد الإلكتروني من شروطك.',
+                      '✓ Verified ownership doc linked from your profile, plus auto-generated e-contract draft.'
+                    )
+                  : t(
+                      'اختياري — يتم توليد مسودة العقد الإلكتروني تلقائياً من بيانات الوحدة وشروطك وجزاءاتك أدناه.',
+                      'Optional — an electronic contract draft is automatically generated from your unit data and terms below.'
+                    )}
+              </p>
             </div>
 
             <div className={`border rounded-xl p-3.5 space-y-2 ${fieldErrors.utilityBillFile ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'}`}>
@@ -2292,6 +2294,49 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
               {fieldErrors.utilityBillFile && (
                 <p className="text-[11px] font-semibold text-rose-600">{fieldErrors.utilityBillFile}</p>
               )}
+            </div>
+          </div>
+
+          {/* Quick Live Preview of Auto-Generated Electronic Contract Draft */}
+          <div className="border border-blue-200 bg-blue-50/40 rounded-2xl p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between gap-2 border-b border-blue-200/70 pb-2">
+              <div className="flex items-center gap-2 font-extrabold text-slate-900">
+                <FileText className="w-4 h-4 text-blue-700" />
+                <span>{t('معاينة سريعة لمسودة العقد الإلكتروني المولّدة تلقائياً', 'Quick Preview: Auto-Generated Electronic Contract Draft')}</span>
+              </div>
+              <span className="text-[11px] font-bold text-blue-700">
+                {t('توقيع المالك:', 'Landlord Sign:')} {digitalSignatureName || ownerDisplayName}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-white border border-blue-100 rounded-xl p-3">
+              <div>
+                <span className="text-slate-500 block">{t('المؤجر (الطرف الأول):', 'Landlord:')}</span>
+                <span className="font-bold text-slate-900">{ownerDisplayName || currentUser?.displayName}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">{t('مواصفات الوحدة:', 'Unit Specs:')}</span>
+                <span className="font-bold text-slate-900">
+                  {title || categoryLabel(category)} · {areaSqm} م² · {bedrooms} {t('غرف', 'rooms')}
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-1">
+                <span className="font-bold text-slate-800 block">{t('الشروط الإضافية المدرجة:', 'Additional Terms:')}</span>
+                <ul className="space-y-1 text-[11px] text-slate-700 list-disc ps-4">
+                  {contractAdditionalClauses.map((c, idx) => (
+                    <li key={`prev_add_${idx}`}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="bg-white border border-rose-200 rounded-xl p-3 space-y-1">
+                <span className="font-bold text-rose-800 block">{t('بنود المخالفة والجزاءات:', 'Penalty Clauses:')}</span>
+                <ul className="space-y-1 text-[11px] text-slate-700 list-disc ps-4">
+                  {contractPenaltyClauses.map((c, idx) => (
+                    <li key={`prev_pen_${idx}`}>{c}</li>
+                  ))}
+                </ul>
+              </div>
             </div>
           </div>
 
