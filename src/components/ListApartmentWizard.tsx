@@ -16,6 +16,10 @@ import {
   Star,
   Plus,
   AlertTriangle,
+  PenTool,
+  Camera,
+  UserCheck,
+  FileText,
 } from 'lucide-react';
 import {
   db,
@@ -31,6 +35,7 @@ import {
   EGYPT_GOVERNORATES,
   FurnishingType,
   ImageKey,
+  LandlordVerificationRecord,
   ListingCategory,
   PANORAMA_360_PRESETS,
   Panorama360PresetKey,
@@ -40,7 +45,6 @@ import {
   VALIDATION_LIMITS,
   buildLiveCurrencyRates,
   computeFileSha256,
-  computeOneTimeCommission,
   computeTextSha256,
   convertToEgp,
   formatCurrencyValue,
@@ -54,8 +58,6 @@ import {
 import { createSupabaseApartment } from '../lib/supabase';
 import { useI18n } from '../lib/i18n';
 import { ApartmentImage } from './ApartmentImage';
-import { PaymobGatewayBox } from './PaymobGatewayBox';
-import { GatewayPaymentMethod } from '../lib/payments';
 import { VirtualTour360Viewer } from './VirtualTour360Viewer';
 
 interface ListApartmentWizardProps {
@@ -63,6 +65,8 @@ interface ListApartmentWizardProps {
   commissionRatePct: number;
   platformSettings?: PlatformSettingsRecord;
   banRecord?: BannedUserRecord | null;
+  landlordVerification?: LandlordVerificationRecord | null;
+  onOpenLandlordKyc?: () => void;
   onRequestSignIn: () => Promise<void>;
   onSuccess: (createdApt?: ApartmentRecord) => void;
 }
@@ -79,6 +83,8 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
   commissionRatePct,
   platformSettings,
   banRecord = null,
+  landlordVerification = null,
+  onOpenLandlordKyc,
   onRequestSignIn,
   onSuccess,
 }) => {
@@ -245,9 +251,20 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
   const [compressingPanorama, setCompressingPanorama] = useState<boolean>(false);
   const [virtualTourUrl, setVirtualTourUrl] = useState<string>('');
 
-  // Step 2: Legal Ownership & PII Dossier
+  // Field-level inline validation errors
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const clearFieldError = (key: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  // Step 1: Contract Terms, Penalty Clauses & Landlord Contractual Data
   const [ownerDisplayName, setOwnerDisplayName] = useState(
-    currentUser?.displayName || ''
+    landlordVerification?.fullName || currentUser?.displayName || ''
   );
   const [mapPanTarget, setMapPanTarget] = useState<{
     lat: number;
@@ -256,26 +273,74 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
     nonce: number;
   } | null>(null);
 
-  useEffect(() => {
-    if (currentUser?.displayName && !ownerDisplayName.trim()) {
-      setOwnerDisplayName(currentUser.displayName);
-    }
-  }, [currentUser?.displayName, ownerDisplayName]);
-
-  const [nationalIdNumber, setNationalIdNumber] = useState('29001010102345');
-  const [ownerPhone, setOwnerPhone] = useState('01012345678');
+  const [nationalIdNumber, setNationalIdNumber] = useState(
+    landlordVerification?.nationalIdNumber || ''
+  );
+  const [ownerPhone, setOwnerPhone] = useState(
+    landlordVerification?.ownerPhone || ''
+  );
   const [exactAddress, setExactAddress] = useState('');
-  const [propertyRegistryNumber, setPropertyRegistryNumber] = useState('REG-2026-8841');
-  const [ownerIbanOrInstapay, setOwnerIbanOrInstapay] = useState('landlord@instapay');
+  const [propertyRegistryNumber, setPropertyRegistryNumber] = useState('');
+  const [ownerIbanOrInstapay, setOwnerIbanOrInstapay] = useState('');
   const [titleDeedFile, setTitleDeedFile] = useState<File | null>(null);
   const [utilityBillFile, setUtilityBillFile] = useState<File | null>(null);
 
-  // Step 3: Exclusive Mandate, Commission Payment & Digital Signature
+  const [contractAdditionalClauses, setContractAdditionalClauses] = useState<string[]>([
+    'يلتزم المستأجر بسداد فواتير استهلاك الكهرباء والمياه والغاز والإنترنت طوال مدة الإقامة.',
+    'يلتزم المؤجر بتسليم الوحدة بالحالة الموصوفة في الإعلان ومرافقها صالحة للاستخدام عند استلام المفتاح.',
+  ]);
+  const [contractPenaltyClauses, setContractPenaltyClauses] = useState<string[]>([
+    'في حال تأخر المستأجر عن سداد الإيجار الشهري لأكثر من 7 أيام من تاريخ الاستحقاق، يحق للمؤجر توجيه إنذار رسمي أو فسخ التعاقد وفق البنود المتفق عليها.',
+    'في حال إلحاق تلف جسيم بالوحدة بخلاف الاستهلاك الطبيعي، يلتزم الطرف المتسبب بالإصلاح أو التعويض المالي العادل.',
+  ]);
+  const [newContractClause, setNewContractClause] = useState('');
+  const [newPenaltyClause, setNewPenaltyClause] = useState('');
+
+  // Contractual Digital Signature (Step 1)
   const [digitalSignatureName, setDigitalSignatureName] = useState('');
   const [exclusivityAccepted, setExclusivityAccepted] = useState(false);
-  const [commissionPaymentMethod, setCommissionPaymentMethod] = useState<GatewayPaymentMethod>('card_meeza');
-  const [commissionPaymentRef, setCommissionPaymentRef] = useState('');
-  const [commissionPaidConfirmed, setCommissionPaidConfirmed] = useState(false);
+
+  // Auto-sync verified KYC profile fields into contract form
+  useEffect(() => {
+    if (landlordVerification?.fullName && !ownerDisplayName.trim()) {
+      setOwnerDisplayName(landlordVerification.fullName);
+    } else if (currentUser?.displayName && !ownerDisplayName.trim()) {
+      setOwnerDisplayName(currentUser.displayName);
+    }
+    if (landlordVerification?.nationalIdNumber && !nationalIdNumber.trim()) {
+      setNationalIdNumber(landlordVerification.nationalIdNumber);
+    }
+    if (landlordVerification?.ownerPhone && !ownerPhone.trim()) {
+      setOwnerPhone(landlordVerification.ownerPhone);
+    }
+    if (landlordVerification?.district && !district.trim()) {
+      setDistrict(landlordVerification.district);
+    }
+  }, [landlordVerification, currentUser?.displayName]);
+
+  // Mandatory Landlord KYC Gate (Basic info + National ID front/back + Multi-angle Live Camera Face Match + Approved Status)
+  const kycGateChecks = useMemo(() => {
+    const hasBasicInfo = Boolean(
+      landlordVerification?.fullName?.trim() &&
+        VALIDATION_LIMITS.NATIONAL_ID_PATTERN.test(landlordVerification.nationalIdNumber || '') &&
+        VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(landlordVerification.ownerPhone || '')
+    );
+    const hasIdCards = Boolean(
+      landlordVerification?.nationalIdFrontUrl && landlordVerification?.nationalIdBackUrl
+    );
+    const hasLiveCameraAndFaceMatch = Boolean(
+      landlordVerification?.selfiePhotoUrl && (landlordVerification?.facialMatchScore ?? 0) >= 75
+    );
+    const isVerifiedStatus = landlordVerification?.status === 'verified';
+    return {
+      hasBasicInfo,
+      hasIdCards,
+      hasLiveCameraAndFaceMatch,
+      isVerifiedStatus,
+      allPassed:
+        isAdmin || (hasBasicInfo && hasIdCards && hasLiveCameraAndFaceMatch && isVerifiedStatus),
+    };
+  }, [isAdmin, landlordVerification]);
 
   const handleCategoryChange = (nextCat: ListingCategory) => {
     setCategory(nextCat);
@@ -419,52 +484,60 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
     }
   };
 
-  const validateStep1 = (): boolean => {
+  const validateContractStep = (): boolean => {
     setErrorMsg(null);
-    if (title.trim().length < VALIDATION_LIMITS.TITLE_MIN) {
-      setErrorMsg(
-        t(
-          'يرجى إدخال عنوان واضح للوحدة لا يقل عن 5 أحرف.',
-          'Please enter a unit title of at least 5 characters.'
-        )
+    const errs: Record<string, string> = {};
+
+    const cleanOwner = (ownerDisplayName.trim() || currentUser?.displayName || '').trim();
+    if (cleanOwner.length < 3) {
+      errs.ownerDisplayName = t(
+        'يرجى إدخال اسم المالك القانوني (3 أحرف على الأقل).',
+        'Please enter the landlord legal name (min 3 characters).'
       );
-      return false;
     }
-    if (description.trim().length < VALIDATION_LIMITS.DESC_MIN) {
-      setErrorMsg(
-        t(
-          'يرجى كتابة وصف تفصيلي للوحدة لا يقل عن 10 أحرف.',
-          'Please enter a description of at least 10 characters.'
-        )
+    if (!VALIDATION_LIMITS.NATIONAL_ID_PATTERN.test(nationalIdNumber.trim())) {
+      errs.nationalIdNumber = t(
+        'الرقم القومي المصري يجب أن يتكون من 14 رقماً ويبدأ بـ 2 أو 3.',
+        'Egyptian National ID must be 14 digits starting with 2 or 3.'
       );
-      return false;
+    }
+    if (!VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(ownerPhone.trim())) {
+      errs.ownerPhone = t(
+        'رقم الموبايل المصري يجب أن يتكون من 11 رقماً ويبدأ بـ 010 أو 011 أو 012 أو 015.',
+        'Egyptian mobile must be 11 digits (010 / 011 / 012 / 015).'
+      );
     }
     if (district.trim().length < VALIDATION_LIMITS.DISTRICT_MIN) {
-      setErrorMsg(
-        t(
-          'يرجى تحديد الحي أو المنطقة داخل المحافظة.',
-          'Please enter the district or neighborhood.'
-        )
+      errs.district = t(
+        'يرجى تحديد الحي أو المنطقة داخل المحافظة.',
+        'Please enter the district or neighborhood.'
       );
-      return false;
     }
-    if (category === 'whole_house' && (Number(houseApartmentsCountText) || 0) < 1) {
-      setErrorMsg(
-        t(
-          'يرجى تحديد عدد الشقق داخل المنزل الكامل (شقة واحدة على الأقل).',
-          'Please enter the number of apartments inside the whole house (at least 1).'
-        )
+    if (exactAddress.trim().length < 5) {
+      errs.exactAddress = t(
+        'يرجى كتابة العنوان التفصيلي التعاقدي (5 أحرف على الأقل).',
+        'Please enter the exact contractual address (min 5 chars).'
       );
-      return false;
     }
-    if (
-      virtualTourUrl.trim() !== '' &&
-      (!virtualTourUrl.trim().startsWith('https://') || virtualTourUrl.trim().length > 300)
-    ) {
+    if (digitalSignatureName.trim().length < 3) {
+      errs.digitalSignatureName = t(
+        'يرجى كتابة اسمك الكامل للتوقيع المبدئي على مسودة العقد والشروط.',
+        'Please enter your full name for the initial contract signature.'
+      );
+    }
+    if (!exclusivityAccepted) {
+      errs.exclusivityAccepted = t(
+        'يرجى تأكيد الموافقة على شروط العقد وتفويض المنصة قبل المتابعة.',
+        'Please accept the contract terms and platform mandate to proceed.'
+      );
+    }
+
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
       setErrorMsg(
         t(
-          'رابط الجولة الافتراضية الخارجي يجب أن يبدأ بـ https:// ولا يتجاوز 300 حرف.',
-          'External virtual tour URL must start with https:// and be under 300 characters.'
+          'يرجى استكمال الخانات المطلوبة الموضحة باللون الأحمر قبل الانتقال للخطوة التالية.',
+          'Please fix the highlighted required fields before proceeding.'
         )
       );
       return false;
@@ -472,38 +545,74 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
     return true;
   };
 
-  const validateStep2 = (): boolean => {
+  const validateUnitDetailsStep = (): boolean => {
     setErrorMsg(null);
-    const cleanOwner = (ownerDisplayName.trim() || currentUser?.displayName || '').trim();
-    if (cleanOwner.length < 2) {
-      setErrorMsg(
-        t('يرجى إدخال اسم المالك الثنائي أو الثلاثي.', 'Please enter the owner full name.')
+    const errs: Record<string, string> = {};
+
+    if (title.trim().length < VALIDATION_LIMITS.TITLE_MIN) {
+      errs.title = t(
+        'يرجى إدخال عنوان واضح للوحدة لا يقل عن 5 أحرف.',
+        'Please enter a unit title of at least 5 characters.'
       );
-      return false;
     }
-    if (!VALIDATION_LIMITS.NATIONAL_ID_PATTERN.test(nationalIdNumber.trim())) {
+    if (description.trim().length < VALIDATION_LIMITS.DESC_MIN) {
+      errs.description = t(
+        'يرجى كتابة وصف تفصيلي للوحدة لا يقل عن 10 أحرف.',
+        'Please enter a description of at least 10 characters.'
+      );
+    }
+    if (district.trim().length < VALIDATION_LIMITS.DISTRICT_MIN) {
+      errs.district = t(
+        'يرجى تحديد الحي أو المنطقة داخل المحافظة.',
+        'Please enter the district or neighborhood.'
+      );
+    }
+    if (!baseMonthlyText.trim() || Number(baseMonthlyText) <= 0 || computedMonthlyRentEgp < 100) {
+      errs.baseMonthlyText = t(
+        'يرجى إدخال سعر إيجار شهري صالح.',
+        'Please enter a valid monthly rent price.'
+      );
+    }
+    if (category === 'hotel_room' && (!baseDailyText.trim() || Number(baseDailyText) <= 0)) {
+      errs.baseDailyText = t(
+        'يرجى إدخال سعر الليلة الفندقية بشكل صحيح.',
+        'Please enter a valid nightly rate.'
+      );
+    }
+    if (category === 'whole_house' && (Number(houseApartmentsCountText) || 0) < 1) {
+      errs.houseApartmentsCountText = t(
+        'يرجى تحديد عدد الشقق داخل المنزل الكامل (شقة واحدة على الأقل).',
+        'Please enter the number of apartments inside the whole house (at least 1).'
+      );
+    }
+    if (!areaSqmText.trim() || Number(areaSqmText) < 18) {
+      errs.areaSqmText = t(
+        'يرجى إدخال مساحة صحيحة للوحدة (18 م² على الأقل).',
+        'Please enter a valid area (min 18 m²).'
+      );
+    }
+    if (
+      virtualTourUrl.trim() !== '' &&
+      (!virtualTourUrl.trim().startsWith('https://') || virtualTourUrl.trim().length > 300)
+    ) {
+      errs.virtualTourUrl = t(
+        'رابط الجولة الافتراضية الخارجي يجب أن يبدأ بـ https:// ولا يتجاوز 300 حرف.',
+        'External virtual tour URL must start with https:// and be under 300 characters.'
+      );
+    }
+    if (!isAdmin && customImages.length === 0 && !customImageUrl) {
+      errs.customImages = t(
+        'يرجى رفع صورة حقيقية واحدة على الأقل للوحدة من جهازك قبل المتابعة.',
+        'Please upload at least 1 real photo of your property from your device.'
+      );
+    }
+
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
       setErrorMsg(
         t(
-          'الرقم القومي المصري يجب أن يتكون من 14 رقماً ويبدأ بـ 2 أو 3.',
-          'Egyptian National ID must be 14 digits starting with 2 or 3.'
-        )
-      );
-      return false;
-    }
-    if (!VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(ownerPhone.trim())) {
-      setErrorMsg(
-        t(
-          'رقم الهاتف المصري يجب أن يتكون من 11 رقماً ويبدأ بـ 010 أو 011 أو 012 أو 015.',
-          'Egyptian mobile number must be 11 digits (010 / 011 / 012 / 015).'
-        )
-      );
-      return false;
-    }
-    if (exactAddress.trim().length < 5) {
-      setErrorMsg(
-        t(
-          'يرجى كتابة العنوان التفصيلي كما هو مثبت في عقد الملكية.',
-          'Please enter the exact legal property address.'
+          'توجد خانات ناقصة أو غير صالحة — يرجى مراجعة الرسائل أسفل كل خانة.',
+          'Some required fields are missing or invalid — please check each highlighted field.'
         )
       );
       return false;
@@ -518,6 +627,16 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
 
     if (!currentUser) {
       await onRequestSignIn();
+      return;
+    }
+
+    if (!kycGateChecks.allPassed) {
+      setErrorMsg(
+        t(
+          'لا يمكن نشر الوحدة قبل إتمام توثيق الهوية والبطاقة والكاميرا الحية ومطابقة الوجه بالكامل.',
+          'You cannot publish a unit before completing full ID, biometric camera liveness, and KYC verification.'
+        )
+      );
       return;
     }
 
@@ -541,21 +660,25 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
       return;
     }
 
-    if (digitalSignatureName.trim().length < 4 || !exclusivityAccepted) {
-      setErrorMsg(
-        t(
-          'يرجى التوقيع الرقمي والموافقة على تفويض الوساطة والضمان لإتمام العرض.',
-          'Please provide your digital signature and accept the escrow mandate.'
-        )
+    const step3Errs: Record<string, string> = {};
+    if (!isAdmin && !titleDeedFile && !landlordVerification?.ownershipDocUrl) {
+      step3Errs.titleDeedFile = t(
+        'يرجى رفع مستند إثبات الملكية أو عقد الإيجار الموثق.',
+        'Please upload the property title deed or ownership proof.'
       );
-      return;
     }
-
-    if (oneTimeCommissionSample > 0 && (!commissionPaidConfirmed || commissionPaymentRef.trim().length < 4)) {
+    if (!isAdmin && !utilityBillFile) {
+      step3Errs.utilityBillFile = t(
+        'يرجى رفع صورة إيصال مرافق حديث (كهرباء / غاز / مياه).',
+        'Please upload a recent utility bill.'
+      );
+    }
+    if (Object.keys(step3Errs).length > 0) {
+      setFieldErrors(step3Errs);
       setErrorMsg(
         t(
-          'يرجى استكمال بيانات دفع العمولة وتأكيد السداد في الخطوة الأخيرة قبل نشر الوحدة.',
-          'Please complete the commission payment reference and confirm payment before publishing.'
+          'يرجى رفع المستندات المطلوبة أدناه قبل نشر الوحدة.',
+          'Please upload the required ownership documents below before publishing.'
         )
       );
       return;
@@ -614,9 +737,7 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
       );
 
       const verificationStatus =
-        isPlatformAdminEmail(currentUser.email) ||
-        commissionPaidConfirmed ||
-        oneTimeCommissionSample <= 0
+        isPlatformAdminEmail(currentUser.email) || kycGateChecks.allPassed
           ? 'verified'
           : 'pending_review';
 
@@ -651,10 +772,10 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
         verificationStatus,
         availabilityStatus: 'available',
         commissionRatePct: effectiveCommissionRatePct,
-        commissionPaid: oneTimeCommissionSample <= 0 || commissionPaidConfirmed,
-        commissionPaymentMethod,
-        commissionPaymentRef: commissionPaymentRef.trim().slice(0, 60),
-        commissionAmountEgp: oneTimeCommissionSample,
+        commissionPaid: true,
+        commissionPaymentMethod: 'card_meeza',
+        commissionPaymentRef: 'FREE_LISTING',
+        commissionAmountEgp: 0,
         mandateAccepted: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -736,6 +857,21 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
       }
 
       setSubmitting(false);
+      try {
+        localStorage.setItem(
+          `ejar_unit_contract_template_${apartmentId}`,
+          JSON.stringify({
+            additionalClauses: contractAdditionalClauses,
+            penaltyClauses: contractPenaltyClauses,
+            exactAddress: exactAddress.trim(),
+            digitalSignatureName: digitalSignatureName.trim(),
+            createdAtMs: Date.now(),
+          })
+        );
+      } catch {
+        // Ignore storage errors
+      }
+
       onSuccess(savedRecord);
     } catch (err) {
       setSubmitting(false);
@@ -756,19 +892,84 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
     }
   };
 
-  const samplePrimaryEgp =
-    category === 'hotel_room'
-      ? computedDailyRateEgp
-      : category === 'student_housing'
-        ? computedStudentBedEgp
-        : computedMonthlyRentEgp;
-  const oneTimeCommissionSample = computeOneTimeCommission(
-    samplePrimaryEgp,
-    effectiveCommissionRatePct
-  );
-
   if (!currentUser) {
+    if (!kycGateChecks.allPassed) {
+    const checklist = [
+      {
+        ok: kycGateChecks.hasBasicInfo,
+        label: t('استكمال البيانات الأساسية (الاسم الرباعي، الرقم القومي، رقم الموبايل)', 'Complete basic profile (Legal name, 14-digit ID, mobile)'),
+      },
+      {
+        ok: kycGateChecks.hasIdCards,
+        label: t('رفع صورتي بطاقة الرقم القومي (الوجه والظهر)', 'Upload National ID card photos (front & back)'),
+      },
+      {
+        ok: kycGateChecks.hasLiveCameraAndFaceMatch,
+        label: t('إتمام التصوير الحي بالكاميرا من زوايا متعددة ومطابقة الوجه مع البطاقة', 'Complete multi-angle live camera liveness & face-to-ID match'),
+      },
+      {
+        ok: kycGateChecks.isVerifiedStatus,
+        label: t('اعتماد حالة التوثيق للمالك على المنصة', 'Verified landlord status approved on platform'),
+      },
+    ];
+
     return (
+      <div className="max-w-2xl mx-auto px-4 py-10">
+        <div className="bg-white rounded-3xl border border-amber-200 shadow-sm p-6 sm:p-8 space-y-5">
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Camera className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="inline-block text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full mb-1">
+                {t('خطوة إلزامية قبل عرض أي وحدة', 'Mandatory Step Before Listing')}
+              </span>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                {t('يجب إتمام توثيق الهوية والكاميرا الحية أولاً', 'Complete Identity & Live Camera Verification First')}
+              </h2>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                {t(
+                  'حفاظاً على أمان المستأجرين ومصداقية الإعلانات، لا يُسمح بعرض أو نشر أي وحدة عقارية إلا بعد استكمال بياناتك ورفع البطاقة وإتمام التصوير الحي ومطابقة الوجه.',
+                  'To protect tenants and listing integrity, units can only be listed after completing your ID upload, multi-angle live camera liveness, and face match.'
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+            {checklist.map((item, idx) => (
+              <div key={idx} className="flex items-center gap-2.5 text-xs">
+                {item.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                )}
+                <span className={item.ok ? 'text-emerald-900 font-semibold' : 'text-slate-800 font-bold'}>
+                  {item.label}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <span className="text-[11px] text-slate-500">
+              {t('نشر الوحدات مجاني 100% للمالك بعد التوثيق.', 'Listing properties is 100% free for verified landlords.')}
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenLandlordKyc?.()}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors"
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>{t('استكمال توثيق الهوية والكاميرا الحية الآن', 'Verify Identity & Live Camera Now')}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
       <div className="max-w-xl mx-auto px-4 py-14">
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-8 text-center space-y-4">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 text-blue-700 flex items-center justify-center">
@@ -790,6 +991,82 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
           >
             {t('تسجيل الدخول / إنشاء حساب', 'Sign In / Create Account')}
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!kycGateChecks.allPassed) {
+    const checklist = [
+      {
+        ok: kycGateChecks.hasBasicInfo,
+        label: t('استكمال البيانات الأساسية (الاسم الرباعي، الرقم القومي، رقم الموبايل)', 'Complete basic profile (Legal name, 14-digit ID, mobile)'),
+      },
+      {
+        ok: kycGateChecks.hasIdCards,
+        label: t('رفع صورتي بطاقة الرقم القومي (الوجه والظهر)', 'Upload National ID card photos (front & back)'),
+      },
+      {
+        ok: kycGateChecks.hasLiveCameraAndFaceMatch,
+        label: t('إتمام التصوير الحي بالكاميرا من زوايا متعددة ومطابقة الوجه مع البطاقة', 'Complete multi-angle live camera liveness & face-to-ID match'),
+      },
+      {
+        ok: kycGateChecks.isVerifiedStatus,
+        label: t('اعتماد حالة التوثيق للمالك على المنصة', 'Verified landlord status approved on platform'),
+      },
+    ];
+
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-10">
+        <div className="bg-white rounded-3xl border border-amber-200 shadow-sm p-6 sm:p-8 space-y-5">
+          <div className="flex items-start gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Camera className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="inline-block text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full mb-1">
+                {t('خطوة إلزامية قبل عرض أي وحدة', 'Mandatory Step Before Listing')}
+              </span>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                {t('يجب إتمام توثيق الهوية والكاميرا الحية أولاً', 'Complete Identity & Live Camera Verification First')}
+              </h2>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                {t(
+                  'حفاظاً على أمان المستأجرين ومصداقية الإعلانات، لا يُسمح بعرض أو نشر أي وحدة عقارية إلا بعد استكمال بياناتك ورفع البطاقة وإتمام التصوير الحي ومطابقة الوجه.',
+                  'To protect tenants and listing integrity, units can only be listed after completing your ID upload, multi-angle live camera liveness, and face match.'
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+            {checklist.map((item, idx) => (
+              <div key={idx} className="flex items-center gap-2.5 text-xs">
+                {item.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                )}
+                <span className={item.ok ? 'text-emerald-900 font-semibold' : 'text-slate-800 font-bold'}>
+                  {item.label}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <span className="text-[11px] text-slate-500">
+              {t('نشر الوحدات مجاني 100% للمالك بعد التوثيق.', 'Listing properties is 100% free for verified landlords.')}
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenLandlordKyc?.()}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors"
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>{t('استكمال توثيق الهوية والكاميرا الحية الآن', 'Verify Identity & Live Camera Now')}</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -819,9 +1096,9 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
 
         <div className="grid grid-cols-3 gap-2">
           {[
-            { num: 1, label: t('١. المواصفات والصور', '1. Specs & Photos') },
-            { num: 2, label: t('٢. إثبات الملكية', '2. Title & ID') },
-            { num: 3, label: t('٣. دفع العمولة والنشر', '3. Commission & Publish') },
+            { num: 1, label: t('١. العقد والشروط والجزاءات', '1. Contract & Terms') },
+            { num: 2, label: t('٢. تفاصيل الوحدة والصور', '2. Unit Specs & Photos') },
+            { num: 3, label: t('٣. الملكية والنشر المجاني', '3. Ownership & Free Publish') },
           ].map((s) => (
             <div
               key={s.num}
@@ -863,8 +1140,304 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
         </div>
       )}
 
-      {/* STEP 1 */}
+      {/* STEP 1: Contract Terms, Penalty Clauses & Contractual Info */}
       {step === 1 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-xl p-4">
+            <div className="flex items-start gap-2.5">
+              <FileText className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <strong className="text-emerald-950 block font-extrabold">
+                  {t('إعداد شروط العقد والجزاءات أولاً — النشر مجاني 100% للمالك', 'Set Contract Terms & Penalties First — 100% Free Listing')}
+                </strong>
+                <span className="text-emerald-800">
+                  {t(
+                    'أكمل بياناتك التعاقدية وشروط العقد وبنود المخالفة في المقدمة قبل رفع تفاصيل الوحدة والصور. لن يُطلب منك أي رسوم لنشر الوحدة.',
+                    'Define your contractual terms and penalties first before unit specs & photos. Publishing is completely free for landlords.'
+                  )}
+                </span>
+              </div>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-emerald-700 text-white text-[11px] font-bold shrink-0">
+              {t('نشر مجاني بدون رسوم', 'Free Publishing')}
+            </span>
+          </div>
+
+          {/* Contractual Party & Location Details */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('اسم المالك أو الممثل القانوني *', 'Landlord Legal Name *')}
+              </label>
+              <input
+                type="text"
+                value={ownerDisplayName}
+                onChange={(e) => {
+                  setOwnerDisplayName(e.target.value);
+                  clearFieldError('ownerDisplayName');
+                }}
+                placeholder={t('الاسم الكامل المطابق للبطاقة', 'Full legal name as on ID')}
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm ${
+                  fieldErrors.ownerDisplayName ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
+              />
+              {fieldErrors.ownerDisplayName && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.ownerDisplayName}</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('الرقم القومي المصري (14 رقماً) *', 'Egyptian National ID (14 Digits) *')}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
+                maxLength={14}
+                value={nationalIdNumber}
+                onKeyDown={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setNationalIdNumber(normalizeNumericInput(e.target.value).slice(0, 14));
+                  clearFieldError('nationalIdNumber');
+                }}
+                placeholder="29001010102345"
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-mono tabular-nums text-start ${
+                  fieldErrors.nationalIdNumber ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
+              />
+              {fieldErrors.nationalIdNumber && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.nationalIdNumber}</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('رقم الموبايل المصري الموثق *', 'Egyptian Mobile Number *')}
+              </label>
+              <input
+                type="tel"
+                inputMode="tel"
+                dir="ltr"
+                maxLength={11}
+                value={ownerPhone}
+                onKeyDown={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setOwnerPhone(normalizeNumericInput(e.target.value).slice(0, 11));
+                  clearFieldError('ownerPhone');
+                }}
+                placeholder="010XXXXXXXX"
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-mono tabular-nums text-start ${
+                  fieldErrors.ownerPhone ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
+              />
+              {fieldErrors.ownerPhone && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.ownerPhone}</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('الحي / المنطقة *', 'District / Zone *')}
+              </label>
+              <input
+                type="text"
+                value={district}
+                onChange={(e) => {
+                  setDistrict(e.target.value);
+                  clearFieldError('district');
+                }}
+                placeholder={t('مثال: التجمع الخامس — حي اللوتس', 'e.g. Fifth Settlement — Lotus')}
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm ${
+                  fieldErrors.district ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
+              />
+              {fieldErrors.district && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.district}</p>
+              )}
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('العنوان القانوني التفصيلي للعقد (يُحجب عن المستأجر قبل الدفع) *', 'Exact Contractual Address (Hidden until payment) *')}
+              </label>
+              <input
+                type="text"
+                value={exactAddress}
+                onChange={(e) => {
+                  setExactAddress(e.target.value);
+                  clearFieldError('exactAddress');
+                }}
+                placeholder={t('رقم العقار، الشارع، الدور، رقم الشقة كما في العقد', 'Building no., street, floor, unit no.')}
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm ${
+                  fieldErrors.exactAddress ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
+              />
+              {fieldErrors.exactAddress && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.exactAddress}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Contract Clauses & Penalty Clauses Builder */}
+          <div className="border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 bg-slate-50/60">
+            <div className="flex items-center gap-2 border-b border-slate-200 pb-2.5">
+              <PenTool className="w-4 h-4 text-blue-700" />
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {t('شروط العقد الإضافية وبنود المخالفة والجزاءات', 'Contract Additional & Penalty Clauses')}
+              </h3>
+            </div>
+
+            <div className="space-y-2">
+              <span className="text-xs font-bold text-slate-800 block">
+                {t('الشروط الإضافية للعقد:', 'Additional Contract Terms:')}
+              </span>
+              <ul className="space-y-1.5">
+                {contractAdditionalClauses.map((c, idx) => (
+                  <li key={`c_add_${idx}`} className="flex items-start justify-between gap-2 bg-white border border-slate-200 rounded-xl p-2.5 text-xs">
+                    <span>{idx + 1}. {c}</span>
+                    <button
+                      type="button"
+                      onClick={() => setContractAdditionalClauses((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-slate-400 hover:text-rose-600 p-1 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newContractClause}
+                  onChange={(e) => setNewContractClause(e.target.value)}
+                  placeholder={t('أضف شرطاً تعاقدياً جديداً...', 'Add a new contract term...')}
+                  className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const txt = newContractClause.trim();
+                    if (txt.length >= 5) {
+                      setContractAdditionalClauses((prev) => [...prev, txt]);
+                      setNewContractClause('');
+                    }
+                  }}
+                  className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('إضافة', 'Add')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-200">
+              <span className="text-xs font-bold text-rose-800 block">
+                {t('بنود المخالفة والجزاءات:', 'Penalty & Breach Clauses:')}
+              </span>
+              <ul className="space-y-1.5">
+                {contractPenaltyClauses.map((c, idx) => (
+                  <li key={`c_pen_${idx}`} className="flex items-start justify-between gap-2 bg-white border border-rose-200 rounded-xl p-2.5 text-xs">
+                    <span>{idx + 1}. {c}</span>
+                    <button
+                      type="button"
+                      onClick={() => setContractPenaltyClauses((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-slate-400 hover:text-rose-600 p-1 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newPenaltyClause}
+                  onChange={(e) => setNewPenaltyClause(e.target.value)}
+                  placeholder={t('أضف بند مخالفة أو غرامة...', 'Add a penalty / breach clause...')}
+                  className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const txt = newPenaltyClause.trim();
+                    if (txt.length >= 5) {
+                      setContractPenaltyClauses((prev) => [...prev, txt]);
+                      setNewPenaltyClause('');
+                    }
+                  }}
+                  className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('إضافة', 'Add')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Contractual Digital Signature & Mandate */}
+          <div className="space-y-3 bg-blue-50/60 border border-blue-200 rounded-2xl p-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-800 mb-1">
+                {t('التوقيع الرقمي المبدئي للمالك على مسودة العقد والشروط *', 'Landlord Initial Digital Signature on Contract Terms *')}
+              </label>
+              <input
+                type="text"
+                value={digitalSignatureName}
+                onChange={(e) => {
+                  setDigitalSignatureName(e.target.value);
+                  clearFieldError('digitalSignatureName');
+                }}
+                placeholder={t('اكتب اسمك الكامل للتوقيع الإلكتروني', 'Type your full legal name')}
+                className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-sm ${
+                  fieldErrors.digitalSignatureName ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
+              />
+              {fieldErrors.digitalSignatureName && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.digitalSignatureName}</p>
+              )}
+            </div>
+
+            <div>
+              <label className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={exclusivityAccepted}
+                  onChange={(e) => {
+                    setExclusivityAccepted(e.target.checked);
+                    clearFieldError('exclusivityAccepted');
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700"
+                />
+                <span>
+                  {t(
+                    `أقر بصحة بياناتي وشروط العقد الموضحة أعلاه، وأوافق على عرض الوحدة مجاناً عبر المنصة مع تطبيق العمولة المزدوجة (${formatNumber(effectiveCommissionRatePct)}% على المستأجر + ${formatNumber(effectiveCommissionRatePct)}% تُخصم من أول شهر عند الحجز).`,
+                    `I confirm my details and contract terms above, and agree to list for free with the double-sided commission (${formatNumber(effectiveCommissionRatePct)}% tenant + ${formatNumber(effectiveCommissionRatePct)}% deducted on booking).`
+                  )}
+                </span>
+              </label>
+              {fieldErrors.exclusivityAccepted && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.exclusivityAccepted}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                if (validateContractStep()) setStep(2);
+              }}
+              className="px-6 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl transition-colors"
+            >
+              {t('التالي: تفاصيل الوحدة والصور', 'Next: Unit Specs & Photos')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: Unit Specs, Pricing, Location & Real Photos */}
+      {step === 2 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-6">
           {/* 1. Unit Classification Dropdown (شقة عائلية · منزل كامل · غرفة فندقية · مصنع · سكن طلاب) */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
@@ -1069,12 +1642,20 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
                   dir="ltr"
                   value={baseMonthlyText}
                   onKeyDown={(e) => e.stopPropagation()}
-                  onChange={(e) => setBaseMonthlyText(normalizeNumericInput(e.target.value))}
+                  onChange={(e) => {
+                    setBaseMonthlyText(normalizeNumericInput(e.target.value));
+                    clearFieldError('baseMonthlyText');
+                  }}
                   onBlur={() => {
                     if (!baseMonthlyText.trim()) setBaseMonthlyText('1000');
                   }}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-mono tabular-nums text-start"
+                  className={`w-full px-3 py-2 bg-white border rounded-lg text-sm font-mono tabular-nums text-start ${
+                    fieldErrors.baseMonthlyText ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                  }`}
                 />
+                {fieldErrors.baseMonthlyText && (
+                  <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.baseMonthlyText}</p>
+                )}
                 <div className="text-[11px] font-mono tabular-nums text-blue-700 mt-1">
                   {t('المعادل المعتمد بالضمان:', 'Escrow EGP:')} {formatNumber(computedMonthlyRentEgp)}{' '}
                   {t('ج.م / شهر', 'EGP / mo')}
@@ -1176,7 +1757,7 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('عنوان الإعلان المعماري', 'Listing Title')}
+                {t('عنوان الإعلان المعماري *', 'Listing Title *')}
               </label>
               <input
                 type="text"
@@ -1185,14 +1766,22 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
                   'e.g. Sunlit 3-Bedroom Nile View Apartment in Zamalek'
                 )}
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  clearFieldError('title');
+                }}
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm ${
+                  fieldErrors.title ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
               />
+              {fieldErrors.title && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.title}</p>
+              )}
             </div>
 
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('الوصف التفصيلي والمرافق', 'Detailed Description & Amenities')}
+                {t('الوصف التفصيلي والمرافق *', 'Detailed Description & Amenities *')}
               </label>
               <textarea
                 rows={3}
@@ -1201,9 +1790,17 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
                   'Describe floor level, finishing quality, HVAC, parking, and nearby landmarks...'
                 )}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  clearFieldError('description');
+                }}
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm ${
+                  fieldErrors.description ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                }`}
               />
+              {fieldErrors.description && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{fieldErrors.description}</p>
+              )}
             </div>
 
             <div>
@@ -1575,160 +2172,12 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
                 </label>
               )}
 
-              {customImageError && (
+              {(customImageError || fieldErrors.customImages) && (
                 <div className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5 flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
-                  <span>{customImageError}</span>
+                  <span>{customImageError || fieldErrors.customImages}</span>
                 </div>
               )}
-            </div>
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                if (validateStep1()) setStep(2);
-              }}
-              className="px-6 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl transition-colors"
-            >
-              {t('التالي: توثيق مستندات الملكية', 'Next: Ownership & Legal Dossier')}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 2: Legal Ownership Dossier */}
-      {step === 2 && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="flex items-start gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
-            <Lock className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-            <div className="text-xs text-slate-600 leading-relaxed">
-              <strong className="text-slate-900 block mb-0.5">
-                {t(
-                  'عزل كامل للبيانات الشخصية ومستندات الملكية (PII Isolation)',
-                  'Strict PII & Legal Document Isolation'
-                )}
-              </strong>
-              {t(
-                'تُحفظ بيانات الرقم القومي وعقد الملكية في خزينة فرعية معزولة لا يطلع عليها سوى المالك وإدارة المراجعة القانونية بالمنصة.',
-                'Your National ID, exact address, and SHA-256 document hashes are stored in an isolated private subcollection accessible only to you and legal reviewers.'
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('اسم المالك أو الممثل القانوني', 'Landlord Legal Display Name')}
-              </label>
-              <input
-                type="text"
-                value={ownerDisplayName}
-                onChange={(e) => setOwnerDisplayName(e.target.value)}
-                placeholder={t('مثال: م. طارق المنشاوي', 'e.g. Eng. Tarek El-Menshawy')}
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('الرقم القومي المصري (14 رقماً)', 'Egyptian National ID (14 Digits)')}
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                dir="ltr"
-                maxLength={14}
-                value={nationalIdNumber}
-                onKeyDown={(e) => e.stopPropagation()}
-                onChange={(e) =>
-                  setNationalIdNumber(normalizeNumericInput(e.target.value).slice(0, 14))
-                }
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono tabular-nums text-start"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('رقم الموبايل المصري الموثق', 'Egyptian Mobile Number')}
-              </label>
-              <input
-                type="tel"
-                inputMode="tel"
-                dir="ltr"
-                maxLength={11}
-                value={ownerPhone}
-                onKeyDown={(e) => e.stopPropagation()}
-                onChange={(e) => setOwnerPhone(normalizeNumericInput(e.target.value).slice(0, 11))}
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono tabular-nums text-start"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('رقم الشهر العقاري / السجل الصناعي أو الفندقي', 'Property Registry / License No.')}
-              </label>
-              <input
-                type="text"
-                value={propertyRegistryNumber}
-                onChange={(e) => setPropertyRegistryNumber(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('العنوان القانوني التفصيلي بالعقد', 'Exact Legal Address on Deed')}
-              </label>
-              <input
-                type="text"
-                value={exactAddress}
-                onChange={(e) => setExactAddress(e.target.value)}
-                placeholder={t(
-                  'رقم العقار، الشارع، الدور، رقم الوحدة كما في العقد الرسمي',
-                  'Building number, street, floor, unit number as written on title deed'
-                )}
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {t('حساب التحويل البنكي (IBAN أو InstaPay) لصرف الإيجار', 'IBAN or InstaPay Handle for Escrow Payout')}
-              </label>
-              <input
-                type="text"
-                value={ownerIbanOrInstapay}
-                onChange={(e) => setOwnerIbanOrInstapay(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono"
-              />
-            </div>
-
-            <div className="border border-slate-200 rounded-xl p-3.5 space-y-2">
-              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <FileCheck2 className="w-4 h-4 text-blue-700" />
-                <span>{t('عقد الملكية / التوكيل الرسمي (بصمة SHA-256)', 'Title Deed Document (SHA-256)')}</span>
-              </div>
-              <input
-                type="file"
-                accept=".pdf,image/*"
-                onChange={(e) => setTitleDeedFile(e.target.files?.[0] || null)}
-                className="text-xs text-slate-600 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-800 file:font-semibold"
-              />
-            </div>
-
-            <div className="border border-slate-200 rounded-xl p-3.5 space-y-2">
-              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <FileCheck2 className="w-4 h-4 text-blue-700" />
-                <span>{t('إيصال مرافق حديث (كهرباء / غاز / مياه)', 'Recent Utility Bill (SHA-256)')}</span>
-              </div>
-              <input
-                type="file"
-                accept=".pdf,image/*"
-                onChange={(e) => setUtilityBillFile(e.target.files?.[0] || null)}
-                className="text-xs text-slate-600 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-800 file:font-semibold"
-              />
             </div>
           </div>
 
@@ -1738,181 +2187,144 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
               onClick={() => setStep(1)}
               className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
             >
-              {t('السابق', 'Back')}
+              {t('السابق: شروط العقد', 'Back: Contract Terms')}
             </button>
             <button
               type="button"
               onClick={() => {
-                if (validateStep2()) setStep(3);
+                if (validateUnitDetailsStep()) setStep(3);
               }}
               className="px-6 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl transition-colors"
             >
-              {t('التالي: مراجعة العمولة والتوقيع الرقمي', 'Next: Commission & Digital Mandate')}
+              {t('التالي: مستندات الملكية والنشر المجاني', 'Next: Ownership & Free Publish')}
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 3: Mandate & Submission */}
+      {/* STEP 3: Ownership Documents, Final Review & Free Publishing */}
       {step === 3 && (
         <form
           onSubmit={handleSubmitListing}
           className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
         >
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
-            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <ShieldCheck className="w-5 h-5 text-emerald-600" />
-              <span>
+          <div className="flex items-start gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <Lock className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+            <div className="text-xs text-slate-600 leading-relaxed">
+              <strong className="text-slate-900 block mb-0.5">
                 {t(
-                  'ملخص التسعير وعمولة الوساطة الموحدة لمرة واحدة',
-                  'Pricing & One-Time Brokerage Commission Summary'
+                  'مستندات الملكية والعوائد المالية (معزولة ومحمية)',
+                  'Ownership Documents & Payout Details (Isolated & Protected)'
                 )}
+              </strong>
+              {t(
+                'تُحفظ مستندات الملكية وإيصال المرافق بأمان تام، والنشر على المنصة مجاني بالكامل للمالك بدون أي رسوم.',
+                'Your ownership docs and utility bill are stored securely, and listing your property is 100% free.'
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('رقم الشهر العقاري / السجل (اختياري)', 'Property Registry / License No. (Optional)')}
+              </label>
+              <input
+                type="text"
+                value={propertyRegistryNumber}
+                onChange={(e) => setPropertyRegistryNumber(e.target.value)}
+                placeholder="REG-2026-8841"
+                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('حساب التحويل البنكي (IBAN أو InstaPay) لصرف الإيجار', 'IBAN or InstaPay Handle for Payout')}
+              </label>
+              <input
+                type="text"
+                value={ownerIbanOrInstapay}
+                onChange={(e) => setOwnerIbanOrInstapay(e.target.value)}
+                placeholder="name@instapay"
+                className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-mono"
+              />
+            </div>
+
+            <div className={`border rounded-xl p-3.5 space-y-2 ${fieldErrors.titleDeedFile ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'}`}>
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <FileCheck2 className="w-4 h-4 text-blue-700" />
+                <span>{t('عقد الملكية / التوكيل الرسمي *', 'Title Deed Document *')}</span>
+              </div>
+              <input
+                type="file"
+                accept=".pdf,image/*"
+                onChange={(e) => {
+                  setTitleDeedFile(e.target.files?.[0] || null);
+                  clearFieldError('titleDeedFile');
+                }}
+                className="text-xs text-slate-600 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-800 file:font-semibold"
+              />
+              {landlordVerification?.ownershipDocUrl && !titleDeedFile && (
+                <p className="text-[11px] text-emerald-700 font-semibold">
+                  {t('✓ تم ربط مستند الملكية الموثق من حسابك تلقائياً (يمكنك تغييره أو متابعة النشر)', '✓ Verified ownership doc linked from your KYC profile')}
+                </p>
+              )}
+              {fieldErrors.titleDeedFile && (
+                <p className="text-[11px] font-semibold text-rose-600">{fieldErrors.titleDeedFile}</p>
+              )}
+            </div>
+
+            <div className={`border rounded-xl p-3.5 space-y-2 ${fieldErrors.utilityBillFile ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200'}`}>
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <FileCheck2 className="w-4 h-4 text-blue-700" />
+                <span>{t('إيصال مرافق حديث (كهرباء / غاز / مياه) *', 'Recent Utility Bill *')}</span>
+              </div>
+              <input
+                type="file"
+                accept=".pdf,image/*"
+                onChange={(e) => {
+                  setUtilityBillFile(e.target.files?.[0] || null);
+                  clearFieldError('utilityBillFile');
+                }}
+                className="text-xs text-slate-600 file:me-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-800 file:font-semibold"
+              />
+              {fieldErrors.utilityBillFile && (
+                <p className="text-[11px] font-semibold text-rose-600">{fieldErrors.utilityBillFile}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Final Free Listing & Contract Summary */}
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-950">
+                <ShieldCheck className="w-5 h-5 text-emerald-700" />
+                <span>{t('ملخص النشر المجاني والاتفاق التعاقدي', 'Free Listing & Contract Summary')}</span>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-emerald-700 text-white font-bold text-[11px]">
+                {t('رسوم النشر: 0 ج.م (مجاني)', 'Listing Fee: 0 EGP (Free)')}
               </span>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <div className="bg-white border border-slate-200 rounded-lg p-3">
-                <div className="text-slate-500">{t('تصنيف الوحدة', 'Unit Classification')}</div>
-                <div className="text-sm font-bold text-slate-900 mt-0.5">
-                  {categoryLabel(category)}
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="bg-white border border-emerald-200 rounded-xl p-3">
+                <span className="text-slate-500 block">{t('تصنيف الوحدة', 'Category')}</span>
+                <span className="font-bold text-slate-900">{categoryLabel(category)}</span>
               </div>
-              <div className="bg-white border border-slate-200 rounded-lg p-3">
-                <div className="text-slate-500">{t('العملة الأساسية المختارة', 'Base Currency')}</div>
-                <div className="font-mono tabular-nums text-sm font-bold text-blue-700 mt-0.5">
-                  {formatCurrencyValue(baseMonthlyInput, baseCurrency, lang)} / {t('شهر', 'mo')}
-                </div>
-              </div>
-              <div className="bg-white border border-slate-200 rounded-lg p-3">
-                <div className="text-slate-500">{t('القيمة المعتمدة بالجنيه', 'Escrow EGP Value')}</div>
-                <div className="font-mono tabular-nums text-sm font-bold text-slate-900 mt-0.5">
+              <div className="bg-white border border-emerald-200 rounded-xl p-3">
+                <span className="text-slate-500 block">{t('قيمة الإيجار الشهري', 'Monthly Rent')}</span>
+                <span className="font-mono font-bold text-slate-900">
                   {formatNumber(computedMonthlyRentEgp)} {t('ج.م / شهر', 'EGP / mo')}
-                </div>
-              </div>
-              <div className="bg-white border border-slate-200 rounded-lg p-3">
-                <div className="text-slate-500">
-                  {t(
-                    `عمولة قسم ${categoryLabel(category)} (${formatNumber(
-                      effectiveCommissionRatePct
-                    )}% مرة واحدة)`,
-                    `Category Commission (${formatNumber(effectiveCommissionRatePct)}%)`
-                  )}
-                </div>
-                <div className="font-mono tabular-nums text-sm font-bold text-emerald-700 mt-0.5">
-                  {formatNumber(oneTimeCommissionSample)} {t('ج.م', 'EGP')}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Commission Payment Gateway Step */}
-          <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  {t('سداد عمولة المنصة لنشر الوحدة', 'Pay Platform Commission to Publish')}
-                </h3>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  {t(
-                    'اختر وسيلة الدفع المناسبة وسدّد العمولة المحددة من الإدارة لتفعيل إعلانك فوراً.',
-                    'Choose your payment method and settle the admin-configured commission to publish.'
-                  )}
-                </p>
-              </div>
-              <div className="bg-white border border-blue-200 rounded-xl px-3.5 py-2 text-end">
-                <span className="text-[10px] text-slate-500 block">
-                  {t('المبلغ المطلوب سداده', 'Amount Due')}
                 </span>
-                <span className="font-mono font-extrabold text-base text-blue-700">
-                  {formatNumber(oneTimeCommissionSample)} {t('ج.م', 'EGP')}
+              </div>
+              <div className="bg-white border border-emerald-200 rounded-xl p-3">
+                <span className="text-slate-500 block">{t('بنود العقد والجزاءات', 'Contract Clauses')}</span>
+                <span className="font-bold text-blue-700">
+                  {formatNumber(contractAdditionalClauses.length)} {t('شروط', 'terms')} · {formatNumber(contractPenaltyClauses.length)} {t('جزاءات', 'penalties')}
                 </span>
               </div>
             </div>
-
-            {oneTimeCommissionSample > 0 ? (
-              <div className="space-y-4">
-                <PaymobGatewayBox
-                  purpose="listing_commission"
-                  amountEgp={oneTimeCommissionSample}
-                  selectedMethod={commissionPaymentMethod}
-                  onSelectMethod={setCommissionPaymentMethod}
-                  userId={currentUser?.uid}
-                  userEmail={currentUser?.email}
-                  userName={ownerDisplayName || currentUser?.displayName}
-                  userPhone={ownerPhone}
-                  apartmentTitle={title || 'عرض وحدة على إيجار'}
-                  onReferenceReady={(ref, _method, isLive) => {
-                    setCommissionPaymentRef(ref);
-                    if (isLive) setCommissionPaidConfirmed(true);
-                  }}
-                />
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end pt-2 border-t border-blue-200/70">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t('الرقم المرجعي للعملية / إثبات السداد', 'Payment / Transaction Reference')}
-                    </label>
-                    <input
-                      type="text"
-                      value={commissionPaymentRef}
-                      onChange={(e) => setCommissionPaymentRef(e.target.value)}
-                      placeholder={t('يُملأ تلقائياً بعد الدفع أو أدخل رقم التحويل', 'Auto-filled after Paymob or enter ref')}
-                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono"
-                    />
-                  </div>
-
-                  <label className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 min-h-[44px] text-xs font-bold text-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={commissionPaidConfirmed}
-                      onChange={(e) => setCommissionPaidConfirmed(e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-300 text-blue-700"
-                    />
-                    <span>
-                      {t('تم سداد مبلغ العمولة بالكامل وتأكيد التحويل', 'I confirm full commission payment')}
-                    </span>
-                  </label>
-                </div>
-              </div>
-            ) : (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-semibold text-emerald-800">
-                {t('نسبة العمولة الحالية 0% — يمكنك النشر مجاناً بدون رسوم.', 'Commission is currently 0% — free publishing enabled.')}
-              </div>
-            )}
           </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              {t('التوقيع الرقمي بالاسم الثلاثي المطابق للبطاقة', 'Full Legal Digital Signature')}
-            </label>
-            <input
-              type="text"
-              required
-              value={digitalSignatureName}
-              onChange={(e) => setDigitalSignatureName(e.target.value)}
-              placeholder={t('اكتب اسمك الكامل للتوقيع الإلكتروني', 'Type your full legal name')}
-              className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
-            />
-          </div>
-
-          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={exclusivityAccepted}
-              onChange={(e) => setExclusivityAccepted(e.target.checked)}
-              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700"
-            />
-            <span>
-              {t(
-                `أقر بصحة مستندات الملكية المرفقة وأوافق على تفويض منصة إيجار لتحصيل القيمة الإيجارية في حساب الضمان بعمولة القسم المعتمدة لمرة واحدة فقط (${formatNumber(
-                  effectiveCommissionRatePct
-                )}%) وحذف الإعلان تلقائياً فور التعاقد.`,
-                `I certify ownership of this unit and authorize Ejar Escrow with the category one-time brokerage commission (${formatNumber(
-                  effectiveCommissionRatePct
-                )}%) and automatic listing lock upon rental.`
-              )}
-            </span>
-          </label>
 
           <div className="flex items-center justify-between pt-2">
             <button
@@ -1920,7 +2332,7 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
               onClick={() => setStep(2)}
               className="px-4 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
             >
-              {t('السابق', 'Back')}
+              {t('السابق: تفاصيل الوحدة والصور', 'Back: Unit Specs & Photos')}
             </button>
             <button
               type="submit"
@@ -1930,10 +2342,8 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
               <CheckCircle2 className="w-4 h-4" />
               <span>
                 {submitting
-                  ? t('جاري التسجيل والتشفير...', 'Submitting Dossier...')
-                  : currentUser
-                    ? t('اعتماد ونشر الوحدة الآن', 'Submit Verified Listing')
-                    : t('تسجيل الدخول بحساب جوجل وإرسال الوحدة', 'Sign In & Submit Unit')}
+                  ? t('جاري اعتماد ونشر الوحدة...', 'Publishing Unit...')
+                  : t('اعتماد ونشر الوحدة مجاناً الآن', 'Publish Verified Listing Free Now')}
               </span>
             </button>
           </div>

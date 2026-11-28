@@ -485,15 +485,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         if (msgLower.includes('rate limit') || msgLower.includes('security purposes') || msgLower.includes('after')) {
           setErrorMsg(
             t(
-              'تم تجاوز الحد المؤقت لإرسال رسائل البريد من Supabase. يرجى الانتظار دقيقة ثم المحاولة مجدداً (أو التحقق من إعدادات SMTP في Supabase).',
-              'Email rate limit reached on Supabase. Please wait a minute and try again.'
+              'تم تجاوز الحد المؤقت لإرسال رسائل البريد الإلكتروني. يرجى الانتظار دقيقة ثم المحاولة مجدداً.',
+              'Email rate limit reached. Please wait a minute and try again.'
             )
           );
         } else if (msgLower.includes('not found') || msgLower.includes('invalid')) {
           setErrorMsg(
             t(
-              'هذا البريد غير مسجل بكلمة مرور في Supabase (إذا كنت تدخل بحساب الأدمن فكلمة المرور تُدار من Vercel، أو استخدم الدخول بجوجل).',
-              'This email is not registered with a password in Supabase.'
+              'هذا البريد غير مسجل بكلمة مرور في المنصة — يمكنك استخدام الدخول السريع بحساب جوجل أو إنشاء حساب جديد.',
+              'This email is not registered with a password. Try signing in with Google or creating a new account.'
             )
           );
         } else {
@@ -689,7 +689,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-slate-100/95 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-50 flex flex-col bg-[#F8FAFC] overflow-y-auto"
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
     >
       {/* Top Navigation Bar with Official Ejar Brand Logo */}
@@ -812,28 +812,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       {/* Main Content Area */}
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-        <div className="w-full max-w-xl bg-white rounded-2xl shadow-xl shadow-slate-200/60 border border-slate-200/80 p-6 sm:p-10 my-auto">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm shadow-slate-200/70 border border-slate-200/80 p-6 sm:p-8 my-auto">
           
-          {/* Main Title & Service Icon Header */}
-          <div className="text-center mb-6">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mb-2">
+          {/* Clean Single Title & One-Line Subtitle (No duplicate badge/logo inside card) */}
+          <div className="text-center mb-6 space-y-1.5">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
               {mode === 'signin'
-                ? t('تسجيل الدخول', 'Sign In')
-                : t('إنشاء حساب جديد', 'Create Account')}
+                ? t('تسجيل الدخول إلى إيجار', 'Sign in to Ejar')
+                : t('إنشاء حساب جديد في إيجار', 'Create an Ejar Account')}
             </h1>
-
-            {/* Target Sub-Service Badge */}
-            <div className="inline-flex items-center gap-2.5 bg-slate-50 border border-slate-200/80 px-3.5 py-1.5 rounded-xl shadow-2xs">
-              <EjarLogo size="xs" showWordmark={false} />
-              <div className="flex flex-col text-start leading-tight">
-                <span className="text-xs font-bold text-slate-900">
-                  {t('إيجار', 'Ejar')}
-                </span>
-                <span className="text-[10px] text-blue-700 font-mono font-bold">
-                  ejar.com
-                </span>
-              </div>
-            </div>
+            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+              {mode === 'signin'
+                ? t(
+                    'بوابتك الموثقة لحجز وتأجير الوحدات العقارية في مصر بأمان.',
+                    'Your verified gateway to rent and list properties in Egypt.'
+                  )
+                : t(
+                    'أنشئ حسابك خلال ثوانٍ لحجز الوحدات أو عرض عقارك الموثق.',
+                    'Create your account in seconds to book or list verified properties.'
+                  )}
+            </p>
           </div>
 
           {/* Notifications / Errors */}
@@ -1036,41 +1034,44 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ) : (
             /* Standard SSO Flow matching Hsoub Screenshots */
             <>
-              {/* Row of 2 Social Login Buttons (Google & Microsoft) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
+              {/* Calm White Social Login Buttons (Google & Microsoft) so Primary Sign In stands out */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-5">
                 <button
                   type="button"
                   onClick={handleGoogleClick}
                   disabled={loading}
-                  className="h-11 px-4 rounded-lg bg-[#dd4b39] hover:bg-[#c23321] text-white font-bold text-xs flex items-center justify-center gap-2.5 transition-all shadow-xs"
+                  className="h-11 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-800 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-all shadow-2xs disabled:opacity-60"
                 >
-                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5.46 8.32h-4.91v2.46h2.95c-.24 1.25-1.29 2.21-2.95 2.21-1.78 0-3.23-1.45-3.23-3.23s1.45-3.23 3.23-3.23c.8 0 1.52.29 2.08.77l1.74-1.74C17.06 6.36 15.65 5.75 14 5.75c-3.45 0-6.25 2.8-6.25 6.25s2.8 6.25 6.25 6.25c3.6 0 6-2.53 6-6.11 0-.6-.06-1.18-.14-1.82h-4.4z" />
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                   </svg>
-                  <span>{t('باستخدام جوجل', 'Continue with Google')}</span>
+                  <span>{t('المتابعة عبر جوجل', 'Continue with Google')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleMicrosoftClick}
                   disabled={loading}
-                  className="h-11 px-4 rounded-lg bg-[#005da6] hover:bg-[#004b87] text-white font-bold text-xs flex items-center justify-center gap-2.5 transition-all shadow-xs"
+                  className="h-11 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-800 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-all shadow-2xs disabled:opacity-60"
                 >
-                  <svg className="w-4 h-4" viewBox="0 0 21 21">
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 21 21">
                     <rect x="1" y="1" width="9" height="9" fill="#f25022" />
                     <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
                     <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
                     <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
                   </svg>
-                  <span>{t('باستخدام مايكروسوفت', 'Continue with Microsoft')}</span>
+                  <span>{t('المتابعة عبر مايكروسوفت', 'Continue with Microsoft')}</span>
                 </button>
               </div>
 
               {/* Divider Line: "أو" */}
-              <div className="relative flex items-center justify-center my-6">
-                <div className="border-t border-slate-300 w-full" />
-                <span className="bg-white px-4 text-xs font-bold text-slate-500 absolute">
-                  {t('أو', 'or')}
+              <div className="relative flex items-center justify-center my-5">
+                <div className="border-t border-slate-200 w-full" />
+                <span className="bg-white px-3 text-xs font-semibold text-slate-400 absolute">
+                  {t('أو بالبريد الإلكتروني', 'or with email')}
                 </span>
               </div>
 
@@ -1164,7 +1165,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                 {/* Email Field */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     {t('البريد الإلكتروني', 'Email')}
                   </label>
                   <input
@@ -1172,14 +1173,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder={t('أدخل البريد الإلكتروني الخاص بك', 'Enter your email address')}
-                    className="w-full h-11 px-4 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-blue-700 focus:ring-1 focus:ring-blue-700 transition-colors"
+                    placeholder={t('name@example.com', 'name@example.com')}
+                    className="w-full h-11 px-4 text-sm rounded-xl border border-slate-200 bg-slate-50/40 focus:bg-white focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-all"
                   />
                 </div>
 
                 {/* Password Field */}
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between mb-1.5">
                     <label className="block text-xs font-bold text-slate-700">
                       {t('كلمة المرور', 'Password')}
                     </label>
@@ -1188,9 +1189,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="button"
                         disabled={loading}
                         onClick={() => void handleSendPasswordReset()}
-                        className="text-[11px] font-bold text-blue-700 hover:text-blue-900 hover:underline transition-colors"
+                        className="text-xs font-semibold text-[#1D4ED8] hover:text-blue-900 hover:underline transition-colors"
                       >
-                        {t('نسيت كلمة المرور؟ (إرسال رسالة على الجيميل)', 'Forgot password?')}
+                        {t('نسيت كلمة المرور؟', 'Forgot password?')}
                       </button>
                     )}
                   </div>
@@ -1199,110 +1200,102 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={t('أدخل كلمة المرور الخاصة بك', 'Enter your password')}
-                    className="w-full h-11 px-4 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-blue-700 focus:ring-1 focus:ring-blue-700 transition-colors"
+                    placeholder={t('أدخل كلمة المرور', 'Enter your password')}
+                    className="w-full h-11 px-4 text-sm rounded-xl border border-slate-200 bg-slate-50/40 focus:bg-white focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-all"
                   />
                 </div>
 
-                {/* Submit Button */}
+                {/* Primary Submit Button */}
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full h-11 bg-blue-700 hover:bg-blue-800 active:bg-blue-900 text-white font-bold text-sm rounded-lg transition-colors shadow-sm flex items-center justify-center gap-2 mt-2"
+                  className="w-full h-11 bg-[#1D4ED8] hover:bg-[#1E40AF] active:bg-blue-900 text-white font-bold text-sm rounded-xl transition-colors shadow-sm flex items-center justify-center gap-2 mt-2"
                 >
                   {loading ? (
                     <div className="w-5 h-5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
                   ) : mode === 'signin' ? (
                     <span>{t('دخول', 'Sign In')}</span>
                   ) : (
-                    <span>{t('إنشاء حساب جديد في منصة إيجار', 'Create New Ejar Account')}</span>
+                    <span>{t('إنشاء حساب جديد', 'Create Account')}</span>
                   )}
                 </button>
               </form>
 
-              {/* Exact Hsoub "مساعدة" (Help) Section with REAL WORKING INTERACTIVE LINKS */}
-              <div className="mt-8 pt-6 border-t border-slate-200">
-                <span className="block text-xs font-bold text-slate-700 mb-2.5">
-                  {t('مساعدة', 'Help')}
-                </span>
-
-                <ul className="space-y-2 text-xs">
+              {/* Simplified & Natural Footer Help Links */}
+              <div className="mt-6 pt-5 border-t border-slate-100 space-y-2.5 text-center text-xs">
+                <div>
                   {mode === 'signin' ? (
-                    <li>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('signup');
-                          setErrorMsg(null);
-                        }}
-                        className="text-blue-700 hover:text-blue-900 hover:underline flex items-center gap-1.5 font-medium"
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-700 inline-block" />
-                        <span>{t('لا أملك حساب بعد', "I don't have an account yet")}</span>
-                      </button>
-                    </li>
-                  ) : (
-                    <li>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('signin');
-                          setErrorMsg(null);
-                        }}
-                        className="text-blue-700 hover:text-blue-900 hover:underline flex items-center gap-1.5 font-medium"
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-700 inline-block" />
-                        <span>{t('لدي حساب بالفعل (تسجيل الدخول)', 'Already have an account (Sign in)')}</span>
-                      </button>
-                    </li>
-                  )}
-
-                  <li>
                     <button
                       type="button"
-                      disabled={loading}
-                      onClick={() => void handleSendPasswordReset()}
-                      className="text-blue-700 hover:text-blue-900 hover:underline flex items-center gap-1.5 font-medium"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-700 inline-block" />
-                      <span>{t('فقدت كلمة المرور (إرسال رسالة تغيير على الجيميل)', 'Forgot password (send reset email)')}</span>
-                    </button>
-                  </li>
-
-                  <li>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const trimmed = email.trim();
-                        if (!trimmed || !trimmed.includes('@')) {
-                          setErrorMsg(t('يرجى كتابة بريدك الإلكتروني في الحقل أعلاه أولاً لإعادة إرسال رابط التفعيل', 'Please enter your email above to resend activation link'));
-                          return;
-                        }
-                        setLoading(true);
+                      onClick={() => {
+                        setMode('signup');
                         setErrorMsg(null);
-                        try {
-                          const { error } = await supabase.auth.resend({
-                            type: 'signup',
-                            email: trimmed,
-                          });
-                          if (error) {
-                            setErrorMsg(error.message);
-                          } else {
-                            setInfoMsg(t(`تم إعادة إرسال رابط تفعيل الحساب إلى بريدك (${trimmed}) ✓ يرجى مراجعة صندوق البريد.`, `Activation link re-sent to (${trimmed}) ✓ Please check your inbox.`));
-                          }
-                        } catch {
-                          setErrorMsg(t('تعذر إعادة إرسال الرابط، يرجى المحاولة لاحقاً', 'Could not resend link, please try again'));
-                        } finally {
-                          setLoading(false);
-                        }
                       }}
-                      className="text-blue-700 hover:text-blue-900 hover:underline flex items-center gap-1.5 font-medium"
+                      className="text-slate-600 hover:text-slate-900 font-medium"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-700 inline-block" />
-                      <span>{t('لم يصلني رابط التفعيل (إعادة إرسال)', "Didn't receive activation link (Resend)")}</span>
+                      {t('ليس لديك حساب؟', "Don't have an account?")}{' '}
+                      <span className="text-[#1D4ED8] font-bold hover:underline">
+                        {t('إنشاء حساب جديد', 'Create account')}
+                      </span>
                     </button>
-                  </li>
-                </ul>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signin');
+                        setErrorMsg(null);
+                      }}
+                      className="text-slate-600 hover:text-slate-900 font-medium"
+                    >
+                      {t('لديك حساب بالفعل؟', 'Already have an account?')}{' '}
+                      <span className="text-[#1D4ED8] font-bold hover:underline">
+                        {t('تسجيل الدخول', 'Sign in')}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] text-slate-500">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleSendPasswordReset()}
+                    className="hover:text-[#1D4ED8] hover:underline font-medium transition-colors"
+                  >
+                    {t('إرسال رابط الاستعادة إلى بريدك الإلكتروني', 'Send password reset link to your email')}
+                  </button>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const trimmed = email.trim();
+                      if (!trimmed || !trimmed.includes('@')) {
+                        setErrorMsg(t('يرجى كتابة بريدك الإلكتروني أعلاه أولاً لإعادة إرسال رابط التفعيل', 'Please enter your email above to resend activation link'));
+                        return;
+                      }
+                      setLoading(true);
+                      setErrorMsg(null);
+                      try {
+                        const { error } = await supabase.auth.resend({
+                          type: 'signup',
+                          email: trimmed,
+                        });
+                        if (error) {
+                          setErrorMsg(error.message);
+                        } else {
+                          setInfoMsg(t(`تم إعادة إرسال رابط تفعيل الحساب إلى بريدك الإلكتروني (${trimmed}) ✓`, `Activation link re-sent to (${trimmed}) ✓`));
+                        }
+                      } catch {
+                        setErrorMsg(t('تعذر إعادة إرسال الرابط، يرجى المحاولة لاحقاً', 'Could not resend link, please try again'));
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    className="hover:text-[#1D4ED8] hover:underline font-medium transition-colors"
+                  >
+                    {t('إعادة إرسال رابط التفعيل', 'Resend activation link')}
+                  </button>
+                </div>
               </div>
             </>
           )}

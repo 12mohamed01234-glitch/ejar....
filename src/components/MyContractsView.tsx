@@ -1440,7 +1440,7 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
               <div className="flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-blue-700" />
                 <h2 className="text-base font-bold text-slate-900">
-                  {t('سجل معاملاتي وإيصالات الدفع (Supabase)', 'My Payment Transactions & Proofs (Supabase)')}
+                  {t('سجل معاملاتي وإيصالات الدفع', 'My Payment Transactions & Proofs')}
                 </h2>
               </div>
               <button
@@ -1461,8 +1461,8 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
             ) : userPayments.length === 0 ? (
               <p className="text-xs text-slate-500">
                 {t(
-                  'لا توجد معاملات دفع أو طلبات تحويل مسجلة باسم حسابك في Supabase حتى الآن.',
-                  'No recorded payment transactions or transfer proofs found in Supabase yet.'
+                  'لا توجد معاملات دفع أو طلبات تحويل مسجلة لحسابك حتى الآن.',
+                  'No recorded payment transactions or transfer proofs found yet.'
                 )}
               </p>
             ) : (
@@ -1923,8 +1923,8 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     {t(
-                      'سجل فعلي من قاعدة بيانات Supabase لمدفوعات وحجوزات وحداتك الحقيقية فقط دون خلط أي بيانات تجريبية.',
-                      'Live records from Supabase for your real properties only (no mock/demo records).'
+                      'سجل فعلي ومباشر لمدفوعات وحجوزات وحداتك المؤكدة على المنصة.',
+                      'Live records for your real properties and confirmed bookings on the platform.'
                     )}
                   </p>
                 </div>

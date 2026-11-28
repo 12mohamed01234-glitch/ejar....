@@ -49,22 +49,23 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
     existingVerification?.status === 'verified' ? 'approved_badge' : 'personal_info'
   );
 
-  // Form Fields
+  // Form Fields (never pre-fill fake national ID or phone for unverified landlords)
   const [fullName, setFullName] = useState<string>(
-    existingVerification?.fullName || currentUserDisplayName || 'محمد أحمد إبراهيم'
+    existingVerification?.fullName || currentUserDisplayName || ''
   );
   const [nationalIdNumber, setNationalIdNumber] = useState<string>(
-    existingVerification?.nationalIdNumber || '29508140102948'
+    existingVerification?.nationalIdNumber || ''
   );
   const [ownerPhone, setOwnerPhone] = useState<string>(
-    existingVerification?.ownerPhone || '01012345678'
+    existingVerification?.ownerPhone || ''
   );
   const [governorate, setGovernorate] = useState<string>(
     existingVerification?.governorate || 'القاهرة'
   );
   const [district, setDistrict] = useState<string>(
-    existingVerification?.district || 'المعادي'
+    existingVerification?.district || ''
   );
+  const [kycFieldErrors, setKycFieldErrors] = useState<Record<string, string>>({});
 
   // Documents
   const [nationalIdFront, setNationalIdFront] = useState<string | null>(
@@ -417,10 +418,20 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                   <input
                     type="text"
                     value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="محمد أحمد إبراهيم علي"
-                    className="w-full h-11 px-4 text-sm font-semibold rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    onChange={(e) => {
+                      setFullName(e.target.value);
+                      setKycFieldErrors((prev) => ({ ...prev, fullName: '' }));
+                    }}
+                    placeholder={t('اكتب اسمك الرباعي كما في البطاقة', 'Full legal name as on National ID')}
+                    className={`w-full h-11 px-4 text-sm font-semibold rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                      kycFieldErrors.fullName ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                    }`}
                   />
+                  {kycFieldErrors.fullName && (
+                    <span className="text-[11px] font-semibold text-rose-600 mt-1 block">
+                      {kycFieldErrors.fullName}
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -432,13 +443,23 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     inputMode="numeric"
                     maxLength={14}
                     value={nationalIdNumber}
-                    onChange={(e) => setNationalIdNumber(normalizeNumericInput(e.target.value))}
+                    onChange={(e) => {
+                      setNationalIdNumber(normalizeNumericInput(e.target.value));
+                      setKycFieldErrors((prev) => ({ ...prev, nationalIdNumber: '' }));
+                    }}
                     placeholder="29508140102948"
-                    className="w-full h-11 px-4 text-sm font-mono font-bold rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className={`w-full h-11 px-4 text-sm font-mono font-bold rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                      kycFieldErrors.nationalIdNumber ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                    }`}
                   />
-                  {nationalIdNumber.length > 0 && nationalIdNumber.length !== 14 && (
-                    <span className="text-[11px] text-rose-600 mt-1 block">
-                      {t('يجب أن يتكون الرقم القومي من 14 رقماً', 'National ID must be exactly 14 digits')}
+                  {(kycFieldErrors.nationalIdNumber ||
+                    (nationalIdNumber.length > 0 && !VALIDATION_LIMITS.NATIONAL_ID_PATTERN.test(nationalIdNumber))) && (
+                    <span className="text-[11px] font-semibold text-rose-600 mt-1 block">
+                      {kycFieldErrors.nationalIdNumber ||
+                        t(
+                          'يجب أن يتكون الرقم القومي المصري من 14 رقماً ويبدأ بـ 2 أو 3',
+                          'Egyptian National ID must be 14 digits starting with 2 or 3'
+                        )}
                     </span>
                   )}
                 </div>
@@ -451,9 +472,19 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     <input
                       type="text"
                       value={governorate}
-                      onChange={(e) => setGovernorate(e.target.value)}
-                      className="w-full h-11 px-4 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      onChange={(e) => {
+                        setGovernorate(e.target.value);
+                        setKycFieldErrors((prev) => ({ ...prev, governorate: '' }));
+                      }}
+                      className={`w-full h-11 px-4 text-sm rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                        kycFieldErrors.governorate ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                      }`}
                     />
+                    {kycFieldErrors.governorate && (
+                      <span className="text-[11px] font-semibold text-rose-600 mt-1 block">
+                        {kycFieldErrors.governorate}
+                      </span>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -462,9 +493,20 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     <input
                       type="text"
                       value={district}
-                      onChange={(e) => setDistrict(e.target.value)}
-                      className="w-full h-11 px-4 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      onChange={(e) => {
+                        setDistrict(e.target.value);
+                        setKycFieldErrors((prev) => ({ ...prev, district: '' }));
+                      }}
+                      placeholder={t('مثال: المعادي', 'e.g. Maadi')}
+                      className={`w-full h-11 px-4 text-sm rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                        kycFieldErrors.district ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                      }`}
                     />
+                    {kycFieldErrors.district && (
+                      <span className="text-[11px] font-semibold text-rose-600 mt-1 block">
+                        {kycFieldErrors.district}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -477,18 +519,49 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     inputMode="numeric"
                     maxLength={11}
                     value={ownerPhone}
-                    onChange={(e) => setOwnerPhone(normalizeNumericInput(e.target.value))}
-                    className="w-full h-11 px-4 text-sm font-mono font-bold rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    onChange={(e) => {
+                      setOwnerPhone(normalizeNumericInput(e.target.value));
+                      setKycFieldErrors((prev) => ({ ...prev, ownerPhone: '' }));
+                    }}
+                    placeholder="010XXXXXXXX"
+                    className={`w-full h-11 px-4 text-sm font-mono font-bold rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                      kycFieldErrors.ownerPhone ? 'border-rose-400 bg-rose-50/40' : 'border-slate-300'
+                    }`}
                   />
+                  {kycFieldErrors.ownerPhone && (
+                    <span className="text-[11px] font-semibold text-rose-600 mt-1 block">
+                      {kycFieldErrors.ownerPhone}
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="pt-4 flex justify-end">
                 <button
                   type="button"
-                  disabled={fullName.trim().length < 5 || nationalIdNumber.length !== 14}
-                  onClick={() => setCurrentStep('id_cards')}
-                  className="px-6 py-3 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-700/20"
+                  onClick={() => {
+                    const errs: Record<string, string> = {};
+                    if (fullName.trim().length < 5) {
+                      errs.fullName = t('يرجى كتابة الاسم القانوني الكامل (5 أحرف على الأقل)', 'Please enter your full legal name (min 5 chars)');
+                    }
+                    if (!VALIDATION_LIMITS.NATIONAL_ID_PATTERN.test(nationalIdNumber.trim())) {
+                      errs.nationalIdNumber = t('الرقم القومي المصري يجب أن يكون 14 رقماً ويبدأ بـ 2 أو 3', 'Egyptian National ID must be 14 digits starting with 2 or 3');
+                    }
+                    if (governorate.trim().length < 2) {
+                      errs.governorate = t('يرجى إدخال المحافظة', 'Please enter the governorate');
+                    }
+                    if (district.trim().length < 2) {
+                      errs.district = t('يرجى إدخال الحي أو المركز', 'Please enter the district');
+                    }
+                    if (!VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(ownerPhone.trim())) {
+                      errs.ownerPhone = t('رقم الهاتف المصري يجب أن يكون 11 رقماً ويبدأ بـ 010/011/012/015', 'Egyptian mobile must be 11 digits (010/011/012/015)');
+                    }
+                    setKycFieldErrors(errs);
+                    if (Object.keys(errs).length === 0) {
+                      setCurrentStep('id_cards');
+                    }
+                  }}
+                  className="px-6 py-3 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-700/20"
                 >
                   <span>{t('المتابعة لرفع البطاقة', 'Next: Upload ID Cards')}</span>
                   <ChevronLeft className="w-4 h-4 rtl:rotate-0 rotate-180" />

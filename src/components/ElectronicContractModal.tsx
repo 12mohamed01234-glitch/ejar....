@@ -80,6 +80,18 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
     const remainingEgp =
       booking.landlordNetEgp || Math.max(0, rentEgp - Math.round(onlinePaid / 2));
 
+    let unitTemplate: {
+      additionalClauses?: string[];
+      penaltyClauses?: string[];
+      exactAddress?: string;
+    } | null = null;
+    try {
+      const rawTpl = localStorage.getItem(`ejar_unit_contract_template_${booking.apartmentId}`);
+      if (rawTpl) unitTemplate = JSON.parse(rawTpl);
+    } catch {
+      // Ignore storage read errors
+    }
+
     return {
       id: `ctr_${booking.id}`,
       bookingId: booking.id,
@@ -91,7 +103,7 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
       category: booking.category ?? 'family_apartment',
       governorate: booking.governorate,
       district: booking.district ?? '',
-      exactAddress: `${booking.governorate} - ${booking.district || ''}`,
+      exactAddress: unitTemplate?.exactAddress || `${booking.governorate} - ${booking.district || ''}`,
       unitSpecsSummary: unitSpecs,
       tenantId: booking.tenantId,
       tenantName: booking.tenantDisplayName || (userRoleInBooking === 'tenant' ? currentUserName : 'المستأجر'),
@@ -111,8 +123,14 @@ export const ElectronicContractModal: React.FC<ElectronicContractModalProps> = (
       onlinePaidEgp: onlinePaid,
       landlordRemainingEgp: remainingEgp,
       startDateIso: new Date(booking.createdAtMs || Date.now()).toISOString().slice(0, 10),
-      additionalClauses: DEFAULT_ADDITIONAL_CLAUSES,
-      penaltyClauses: DEFAULT_PENALTY_CLAUSES,
+      additionalClauses:
+        unitTemplate?.additionalClauses && unitTemplate.additionalClauses.length > 0
+          ? unitTemplate.additionalClauses
+          : DEFAULT_ADDITIONAL_CLAUSES,
+      penaltyClauses:
+        unitTemplate?.penaltyClauses && unitTemplate.penaltyClauses.length > 0
+          ? unitTemplate.penaltyClauses
+          : DEFAULT_PENALTY_CLAUSES,
       status: 'draft',
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),

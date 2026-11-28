@@ -3331,6 +3331,8 @@ export function App() {
                 commissionRatePct={commissionRatePct}
                 platformSettings={platformSettings}
                 banRecord={activeUserBanRecord}
+                landlordVerification={myLandlordVerification}
+                onOpenLandlordKyc={() => setIsLandlordKycModalOpen(true)}
                 onRequestSignIn={handleSignIn}
                 onSuccess={(createdApt) => {
                   if (createdApt) {
