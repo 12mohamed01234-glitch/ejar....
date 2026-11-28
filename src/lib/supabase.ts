@@ -20,6 +20,7 @@ import {
   ElectronicContractRecord,
 } from './validation';
 import { UserAccountData } from '../components/AuthModal';
+import { isPlatformAdminEmail } from './firebase';
 
 export const SUPABASE_URL: string =
   (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ||
@@ -632,6 +633,10 @@ export async function fetchSupabaseKycReviewQueue(): Promise<AdminKycProfileReco
     const mapped = await Promise.all(
       data
         .filter((row: Record<string, unknown>) => {
+          const rowEmail = String(row.email || '');
+          if (Boolean(row.is_admin) || isPlatformAdminEmail(rowEmail)) {
+            return false;
+          }
           const hasDocs = Boolean(
             row.national_id_number ||
               row.national_id_front_url ||
@@ -703,18 +708,58 @@ export async function fetchSupabaseKycReviewQueue(): Promise<AdminKycProfileReco
   }
 }
 
+export async function fetchPublicVerifiedUserIds(): Promise<Set<string>> {
+  const verified = new Set<string>();
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, email, is_admin, kyc_status, is_landlord_verified, is_tenant_verified')
+      .neq('id', '__platform_settings__');
+    if (error || !Array.isArray(data)) return verified;
+    data.forEach((row: Record<string, unknown>) => {
+      const uid = String(row.id || '');
+      const email = String(row.email || '');
+      if (
+        uid &&
+        (row.kyc_status === 'verified' ||
+          Boolean(row.is_landlord_verified) ||
+          Boolean(row.is_tenant_verified) ||
+          Boolean(row.is_admin) ||
+          isPlatformAdminEmail(email))
+      ) {
+        verified.add(uid);
+      }
+    });
+  } catch {}
+  return verified;
+}
+
 export async function adminReviewSupabaseKycProfile(
   userId: string,
   decision: 'verified' | 'rejected',
   reviewNote: string
 ): Promise<void> {
   const isApproved = decision === 'verified';
-  await updateSupabaseKycStatus(userId, {
-    kycStatus: decision,
-    kycReviewNote: reviewNote,
-    isLandlordVerified: isApproved,
-    isTenantVerified: isApproved,
-  });
+  const payload = {
+    kyc_status: decision,
+    kyc_review_note: reviewNote,
+    is_landlord_verified: isApproved,
+    is_tenant_verified: isApproved,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(payload)
+    .eq('id', userId)
+    .select('id');
+
+  if (error) {
+    assertNoError(error, 'اعتماد أو رفض توثيق الحساب');
+  }
+  if (!data || data.length === 0) {
+    throw new Error('لم يتم العثور على سجل المستخدم في قاعدة البيانات أو تعذر التحديث بسبب صلاحيات RLS.');
+  }
 }
 
 // ==============================================================================

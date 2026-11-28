@@ -607,9 +607,23 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
 
                 {isBookedByCurrentUser ? (
                   <div className="space-y-3 pt-2 border-t border-emerald-200/60 text-xs">
-                    <div className="bg-white p-3 rounded-xl border border-emerald-200 space-y-1">
-                      <span className="text-[10px] text-slate-500 block">{t('العنوان التفصيلي للوحدة:', 'Exact Detailed Address:')}</span>
-                      <span className="font-bold text-slate-900 block leading-relaxed">{unlockedContact.exactAddress}</span>
+                    <div className="bg-white p-3 rounded-xl border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="space-y-1">
+                        <span className="text-[10px] text-slate-500 block">{t('العنوان التفصيلي والموقع الدقيق للوحدة:', 'Exact Address & Location:')}</span>
+                        <span className="font-bold text-slate-900 block leading-relaxed">{unlockedContact.exactAddress}</span>
+                        <span className="text-[10px] font-mono text-slate-500 block">
+                          {apartment.lat.toFixed(5)}, {apartment.lng.toFixed(5)}
+                        </span>
+                      </div>
+                      <a
+                        href={`https://www.google.com/maps/search/?api=1&query=${apartment.lat},${apartment.lng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] whitespace-nowrap shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>{t('فتح الموقع الدقيق والاتجاهات', 'Exact Pin & Directions')}</span>
+                      </a>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -650,17 +664,25 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                 ) : (
                   <div className="bg-white/80 p-3 rounded-xl border border-slate-200/80 text-xs space-y-2">
                     <div className="flex items-center justify-between text-slate-600">
-                      <span>{t('المنطقة العامة:', 'General District:')}</span>
+                      <span>{t('المحافظة والمنطقة:', 'Governorate & District:')}</span>
                       <span className="font-bold text-slate-900">{apartment.district}، {govLabel(apartment.governorate)}</span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600">
-                      <span>{t('رقم الشارع والعمارة:', 'Street & Building Number:')}</span>
-                      <span className="font-mono font-bold text-slate-400">•••••••••• ({t('مشفر', 'Encrypted')})</span>
+                      <span>{t('نطاق الموقع على الخريطة:', 'Map Scope:')}</span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                        {t('دائرة نطاق تقريبية للحي فقط', 'Approximate District Circle Only')}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600">
-                      <span>{t('رقم تليفون المالك:', 'Landlord Mobile:')}</span>
-                      <span className="font-mono font-bold text-slate-400">010******** ({t('محجوب لمنع التحايل', 'Masked')})</span>
+                      <span>{t('رقم الشارع والعمارة:', 'Street & Building Number:')}</span>
+                      <span className="font-mono font-bold text-slate-400">•••••••••• ({t('محجوب قبل الدفع', 'Hidden before payment')})</span>
                     </div>
+                    <p className="text-[11px] font-semibold text-blue-800 bg-blue-50/70 border border-blue-200/80 rounded-lg px-2.5 py-2 leading-relaxed">
+                      {t(
+                        'يظهر الموقع الدقيق للوحدة على الخريطة والعنوان التفصيلي فور تأكيد الحجز والدفع.',
+                        'The exact unit pin on the map and detailed address appear automatically upon booking confirmation and payment.'
+                      )}
+                    </p>
                   </div>
                 )}
               </div>

@@ -262,6 +262,11 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
 
   const [activeDestination, setActiveDestination] =
     useState<SelectedMapDestination | null>(null);
+  const [nearMeActive, setNearMeActive] = useState<boolean>(false);
+  const [nearMeLoading, setNearMeLoading] = useState<boolean>(false);
+  const [nearMeError, setNearMeError] = useState<string | null>(null);
+  const [nearMeRadiusKm, setNearMeRadiusKm] = useState<5 | 10 | 20 | 'all'>(10);
+  const [nearMeCoords, setNearMeCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [cameraTarget, setCameraTarget] = useState<{
     lat: number;
     lng: number;
@@ -912,6 +917,12 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
       if (minAreaVal !== null && !Number.isNaN(minAreaVal) && apt.areaSqm < minAreaVal) {
         return false;
       }
+      if (nearMeActive && nearMeCoords && nearMeRadiusKm !== 'all') {
+        const dist = calculateDistanceKm(nearMeCoords.lat, nearMeCoords.lng, apt.lat, apt.lng);
+        if (dist > nearMeRadiusKm) {
+          return false;
+        }
+      }
 
       return true;
     });
@@ -945,6 +956,9 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
     minBathrooms,
     minAreaSqmInput,
     activeDestination,
+    nearMeActive,
+    nearMeCoords,
+    nearMeRadiusKm,
   ]);
 
   const inMapViewportApartments = useMemo(() => {
@@ -1476,6 +1490,63 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
     [governorateDemandRows, showAll27Governorates]
   );
 
+  const handleClearNearMe = useCallback(() => {
+    setNearMeActive(false);
+    setNearMeCoords(null);
+    setNearMeError(null);
+    setActiveDestination(null);
+  }, []);
+
+  const handleFindNearMe = useCallback(() => {
+    setNearMeError(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setNearMeError(
+        t(
+          'متصفحك لا يدعم تحديد الموقع تلقائياً. يمكنك اختيار المحافظة أو البحث عن منطقتك يدوياً من شريط البحث أعلاه.',
+          'Geolocation is not supported by your browser. Please select a governorate or search manually above.'
+        )
+      );
+      return;
+    }
+
+    setNearMeLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setNearMeLoading(false);
+        setNearMeCoords({ lat, lng });
+        setNearMeActive(true);
+        setSelectedGovernorate('all');
+        setSelectedPinId(null);
+        setActiveClusterKey(null);
+        setActiveDestination({
+          label: t('موقعي الحالي (القريبة مني)', 'My Location (Near Me)'),
+          lat,
+          lng,
+          zoom: 12,
+        });
+        flyToCamera(lat, lng, 12);
+      },
+      (err) => {
+        setNearMeLoading(false);
+        setNearMeActive(false);
+        setNearMeError(
+          err.code === 1
+            ? t(
+                'تم رفض إذن تحديد الموقع. يمكنك اختيار المحافظة أو كتابة اسم الحي في شريط البحث لتحديد منطقتك يدوياً.',
+                'Location permission was denied. Please choose a governorate or search your neighborhood manually.'
+              )
+            : t(
+                'تعذّر تحديد موقعك الحالي حالياً. يرجى تحديد المحافظة أو المنطقة يدوياً من شريط البحث أعلاه.',
+                'Could not determine your location right now. Please select your governorate or area manually.'
+              )
+        );
+      },
+      { enableHighAccuracy: false, timeout: 9000, maximumAge: 60000 }
+    );
+  }, [flyToCamera, t]);
+
   const handleToggleHeatmap = useCallback(() => {
     setHeatmapEnabled((prev) => {
       const next = !prev;
@@ -1615,6 +1686,27 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
             </select>
           </div>
 
+          {/* Near Me Button */}
+          <button
+            type="button"
+            disabled={nearMeLoading}
+            onClick={() => (nearMeActive ? handleClearNearMe() : handleFindNearMe())}
+            className={`h-10 px-3.5 rounded-xl border text-xs font-bold transition-all inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap ${
+              nearMeActive
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200'
+            }`}
+          >
+            <span>{nearMeLoading ? '⏳' : '📍'}</span>
+            <span>
+              {nearMeLoading
+                ? t('جاري تحديد موقعك...', 'Locating...')
+                : nearMeActive
+                  ? t('القريبة مني (مفعّل) ✕', 'Near Me (On) ✕')
+                  : t('الشقق القريبة مني', 'Near Me')}
+            </span>
+          </button>
+
           {/* Advanced Filters Button */}
           <button
             type="button"
@@ -1646,6 +1738,51 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
             </button>
           )}
         </div>
+
+        {/* Near Me Radius Controls & Permission Error Message */}
+        {nearMeActive && (
+          <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-bold text-emerald-800">
+                {t('نطاق البحث حول موقعك (تجميع تقريبي للخصوصية):', 'Search Radius (Privacy-safe approximate distance):')}
+              </span>
+              {([5, 10, 20, 'all'] as const).map((r) => (
+                <button
+                  key={String(r)}
+                  type="button"
+                  onClick={() => setNearMeRadiusKm(r)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                    nearMeRadiusKm === r
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {r === 'all' ? t('توسيع الكل', 'All Egypt') : `${formatNumber(r)} ${t('كم', 'km')}`}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleClearNearMe}
+              className="text-[11px] font-bold text-slate-500 hover:text-rose-700 underline"
+            >
+              {t('إلغاء فلتر القرب', 'Clear Near Me')}
+            </button>
+          </div>
+        )}
+
+        {nearMeError && (
+          <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
+            <span>{nearMeError}</span>
+            <button
+              type="button"
+              onClick={() => setNearMeError(null)}
+              className="text-[11px] font-bold text-amber-800 hover:text-amber-950 px-1.5"
+            >
+              ✕
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 3. Category Quick-Chips (Single Clean Row with Expressive Icons) */}
@@ -2515,6 +2652,24 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
 
                   <button
                     type="button"
+                    disabled={nearMeLoading}
+                    onClick={() => (nearMeActive ? handleClearNearMe() : handleFindNearMe())}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border shadow-xs text-xs font-bold transition-all ${
+                      nearMeActive
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white/95 hover:bg-white text-blue-800 border-slate-200/90'
+                    }`}
+                  >
+                    <span>📍</span>
+                    <span className="hidden sm:inline">
+                      {nearMeLoading
+                        ? t('جاري التحديد...', 'Locating...')
+                        : t('الشقق القريبة مني', 'Near Me')}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setIsAdvancedFilterOpen(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/95 hover:bg-white text-slate-800 border border-slate-200/90 shadow-xs text-xs font-bold transition-all"
                   >
@@ -3010,7 +3165,9 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                           {distanceKm !== null && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono text-slate-600">{distanceKm.toFixed(1)} {t('كم', 'km')}</span>
+                              <span className="font-mono text-emerald-700 font-semibold">
+                                {t(`يبعد حوالي ${distanceKm.toFixed(1)} كم`, `~${distanceKm.toFixed(1)} km away`)}
+                              </span>
                             </>
                           )}
                         </div>

@@ -163,6 +163,7 @@ import {
   getSupabaseProfileByEmail,
   mapSupabaseProfileRow,
   fetchSupabasePlatformSettings,
+  fetchPublicVerifiedUserIds,
   globalSettingsChannel,
   checkSupabaseConnection,
   fetchSupabaseBannedUsers,
@@ -751,6 +752,8 @@ export function App() {
 
   const [myLandlordVerification, setMyLandlordVerification] =
     useState<LandlordVerificationRecord | null>(null);
+
+  const [verifiedUserIds, setVerifiedUserIds] = useState<Set<string>>(() => new Set());
 
   const [wallet, setWallet] = useState<TenantWalletRecord>(() => emptyWallet('current_user'));
 
@@ -1474,8 +1477,11 @@ export function App() {
     }
 
     initSupabase();
+    void fetchPublicVerifiedUserIds().then((ids) => {
+      if (isMounted) setVerifiedUserIds(ids);
+    });
 
-    // Supabase Real-Time Channels for Apartments & Platform Settings
+    // Supabase Real-Time Channels for Apartments, Platform Settings & Public Verified Status
     const aptsChannel = supabase
       .channel('public:apartments')
       .on(
@@ -1486,6 +1492,18 @@ export function App() {
           if (isMounted && fresh) {
             setVerifiedDbApartments(fresh);
           }
+        }
+      )
+      .subscribe();
+
+    const publicProfilesVerifiedChannel = supabase
+      .channel('public:profiles_verified_sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles' },
+        async () => {
+          const ids = await fetchPublicVerifiedUserIds();
+          if (isMounted) setVerifiedUserIds(ids);
         }
       )
       .subscribe();
@@ -1513,6 +1531,7 @@ export function App() {
     return () => {
       isMounted = false;
       supabase.removeChannel(aptsChannel);
+      supabase.removeChannel(publicProfilesVerifiedChannel);
       supabase.removeChannel(settingsDbChannel);
     };
   }, []);
@@ -2322,10 +2341,17 @@ export function App() {
     } catch {}
 
     const finalResult = result.map((apt) => {
-      if (customEdits[apt.id]) {
-        return { ...apt, ...customEdits[apt.id] };
+      const merged = customEdits[apt.id] ? { ...apt, ...customEdits[apt.id] } : apt;
+      if (verifiedUserIds.size > 0 && merged.ownerId !== 'showcase_owner') {
+        const ownerVerified = verifiedUserIds.has(merged.ownerId);
+        if (!ownerVerified && merged.verificationStatus === 'verified') {
+          return { ...merged, verificationStatus: 'pending_review' as const };
+        }
+        if (ownerVerified && merged.verificationStatus === 'pending_review') {
+          return { ...merged, verificationStatus: 'verified' as const };
+        }
       }
-      return apt;
+      return merged;
     });
 
     return finalResult;
@@ -2342,6 +2368,7 @@ export function App() {
     allAdminBookings,
     platformSettings,
     supabaseLive,
+    verifiedUserIds,
   ]);
 
   const mergedReviews = useMemo(() => {
@@ -2910,111 +2937,255 @@ export function App() {
     };
   };
 
+  // Hydrate favorites & price alerts for the active user (works for Google, Email/Password, and Supabase sessions)
+  useEffect(() => {
+    const uid = effectiveUser?.uid;
+    if (!uid) {
+      setMyFavorites([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`ejar_favorites_${uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as FavoriteRecord[];
+        if (Array.isArray(parsed)) {
+          setMyFavorites((prev) => {
+            const map = new Map<string, FavoriteRecord>();
+            parsed.forEach((f) => map.set(f.id, f));
+            prev.forEach((f) => map.set(f.id, f));
+            return Array.from(map.values());
+          });
+        }
+      }
+    } catch {}
+  }, [effectiveUser?.uid]);
+
+  // Trigger top header bell notifications when a watched apartment drops in price
+  useEffect(() => {
+    const uid = effectiveUser?.uid;
+    if (!uid || myFavorites.length === 0 || verifiedDbApartments.length === 0) return;
+    const aptById = new Map(verifiedDbApartments.map((a) => [a.id, a]));
+    let changed = false;
+    const updatedFavs = myFavorites.map((fav) => {
+      if (!fav.priceAlertEnabled) return fav;
+      const liveApt = aptById.get(fav.apartmentId);
+      if (!liveApt) return fav;
+      const baselineRent = fav.baselineMonthlyRentEgp ?? fav.monthlyRentEgp ?? 0;
+      if (liveApt.monthlyRentEgp > 0 && baselineRent > 0 && liveApt.monthlyRentEgp < baselineRent) {
+        changed = true;
+        void pushInAppNotification({
+          recipientId: uid,
+          statusType: 'price_drop',
+          relatedEntityType: 'apartment',
+          apartmentId: liveApt.id,
+          apartmentTitle: liveApt.title,
+          governorate: liveApt.governorate,
+          amountEgp: liveApt.monthlyRentEgp,
+          title: 'انخفاض سعر وحدة تتابعها ✓',
+          message: `انخفض إيجار «${liveApt.title}» من ${formatEgp(baselineRent)} إلى ${formatEgp(liveApt.monthlyRentEgp)} شهرياً.`,
+        });
+        return {
+          ...fav,
+          baselineMonthlyRentEgp: liveApt.monthlyRentEgp,
+          monthlyRentEgp: liveApt.monthlyRentEgp,
+        };
+      }
+      return fav;
+    });
+    if (changed) {
+      setMyFavorites(updatedFavs);
+      try {
+        localStorage.setItem(`ejar_favorites_${uid}`, JSON.stringify(updatedFavs));
+      } catch {}
+    }
+  }, [verifiedDbApartments, myFavorites, effectiveUser?.uid, pushInAppNotification]);
+
+  const persistLocalFavorites = useCallback((uid: string, list: FavoriteRecord[]) => {
+    setMyFavorites(list);
+    try {
+      localStorage.setItem(`ejar_favorites_${uid}`, JSON.stringify(list));
+    } catch {}
+  }, []);
+
   const handleToggleFavorite = async (apt: ApartmentRecord) => {
-    if (!currentUser || !sessionTokenReady) {
-      await handleSignIn();
+    if (!effectiveUser) {
+      showToast(t('يرجى تسجيل الدخول لحفظ الوحدة في المفضلة.', 'Please sign in to save favorites.'));
+      setIsAuthModalOpen(true);
       return;
     }
 
-    const favId = buildFavoriteDocId(currentUser.uid, apt.id);
+    const uid = effectiveUser.uid;
+    const favId = buildFavoriteDocId(uid, apt.id);
     const exists = favoriteApartmentIds.has(apt.id);
     setTogglingFavoriteId(apt.id);
 
     try {
       if (exists) {
-        await deleteDoc(doc(db, 'favorites', favId));
+        const nextList = myFavorites.filter((f) => f.apartmentId !== apt.id);
+        persistLocalFavorites(uid, nextList);
+        if (currentUser && sessionTokenReady) {
+          void deleteDoc(doc(db, 'favorites', favId)).catch(() => undefined);
+        }
+        showToast(t('تمت إزالة الوحدة من المفضلة.', 'Removed from Favorites.'));
       } else {
-        await setDoc(
-          doc(db, 'favorites', favId),
-          buildFavoriteCreatePayload(currentUser.uid, apt)
-        );
+        const now = Date.now();
+        const newFav: FavoriteRecord = {
+          id: favId,
+          userId: uid,
+          apartmentId: apt.id,
+          title: apt.title,
+          governorate: apt.governorate,
+          district: apt.district,
+          category: apt.category,
+          monthlyRentEgp: apt.monthlyRentEgp,
+          dailyRateEgp: apt.dailyRateEgp || 0,
+          baselineMonthlyRentEgp: apt.monthlyRentEgp,
+          baselineDailyRateEgp: apt.dailyRateEgp || 0,
+          priceAlertEnabled: true,
+          bedrooms: apt.bedrooms,
+          bathrooms: apt.bathrooms,
+          areaSqm: apt.areaSqm,
+          furnishing: apt.furnishing,
+          ownerId: apt.ownerId,
+          ownerDisplayName: apt.ownerDisplayName,
+          imageKey: apt.imageKey,
+          createdAtMs: now,
+        };
+        const nextList = [newFav, ...myFavorites.filter((f) => f.apartmentId !== apt.id)];
+        persistLocalFavorites(uid, nextList);
+        if (currentUser && sessionTokenReady) {
+          void setDoc(doc(db, 'favorites', favId), buildFavoriteCreatePayload(uid, apt)).catch(() => undefined);
+        }
         showToast(
           t(
-            'تم حفظ الوحدة في المفضلة مع تفعيل تنبيه انخفاض السعر تلقائياً',
-            'Saved to Favorites with Price Drop Alert enabled'
+            'تم حفظ الوحدة في «عقودي والمفضلة» مع تفعيل تنبيهات الجرس ✓',
+            'Saved to My Contracts & Favorites with alerts enabled ✓'
           )
         );
       }
-    } catch (err) {
-      handleSnapshotError(
-        err,
-        exists ? OperationType.DELETE : OperationType.CREATE,
-        `favorites/${favId}`,
-        reportConnectivityIssue
-      );
     } finally {
       setTogglingFavoriteId(null);
     }
   };
 
   const handleTogglePriceAlert = async (apt: ApartmentRecord) => {
-    if (!currentUser || !sessionTokenReady) {
-      await handleSignIn();
+    if (!effectiveUser) {
+      showToast(t('يرجى تسجيل الدخول لتفعيل تنبيهات الشقة.', 'Please sign in to enable unit alerts.'));
+      setIsAuthModalOpen(true);
       return;
     }
 
-    const favId = buildFavoriteDocId(currentUser.uid, apt.id);
+    const uid = effectiveUser.uid;
+    const favId = buildFavoriteDocId(uid, apt.id);
     const existingFav = myFavorites.find((f) => f.apartmentId === apt.id);
     setTogglingFavoriteId(apt.id);
 
     try {
       if (!existingFav) {
-        await setDoc(
-          doc(db, 'favorites', favId),
-          buildFavoriteCreatePayload(currentUser.uid, apt)
-        );
+        const now = Date.now();
+        const newFav: FavoriteRecord = {
+          id: favId,
+          userId: uid,
+          apartmentId: apt.id,
+          title: apt.title,
+          governorate: apt.governorate,
+          district: apt.district,
+          category: apt.category,
+          monthlyRentEgp: apt.monthlyRentEgp,
+          dailyRateEgp: apt.dailyRateEgp || 0,
+          baselineMonthlyRentEgp: apt.monthlyRentEgp,
+          baselineDailyRateEgp: apt.dailyRateEgp || 0,
+          priceAlertEnabled: true,
+          bedrooms: apt.bedrooms,
+          bathrooms: apt.bathrooms,
+          areaSqm: apt.areaSqm,
+          furnishing: apt.furnishing,
+          ownerId: apt.ownerId,
+          ownerDisplayName: apt.ownerDisplayName,
+          imageKey: apt.imageKey,
+          createdAtMs: now,
+        };
+        const nextList = [newFav, ...myFavorites];
+        persistLocalFavorites(uid, nextList);
+        if (currentUser && sessionTokenReady) {
+          void setDoc(doc(db, 'favorites', favId), buildFavoriteCreatePayload(uid, apt)).catch(() => undefined);
+        }
+        void pushInAppNotification({
+          recipientId: uid,
+          statusType: 'price_drop',
+          relatedEntityType: 'apartment',
+          apartmentId: apt.id,
+          apartmentTitle: apt.title,
+          governorate: apt.governorate,
+          amountEgp: apt.monthlyRentEgp,
+          title: 'تم تفعيل متابعة وتنبيهات الوحدة 🔔',
+          message: `سيصلك إشعار فوري في جرس التنبيهات عند أي تخفيض في سعر «${apt.title}» أو تحديث عليها.`,
+        });
         showToast(
           t(
-            'تم حفظ الوحدة في المفضلة وتفعيل تنبيه انخفاض السعر بنجاح',
-            'Unit saved to Favorites & Price Drop Alert enabled'
+            'تم حفظ الوحدة في المفضلة وتفعيل تنبيهات الجرس بنجاح ✓',
+            'Saved to Favorites & Bell Alerts enabled ✓'
           )
         );
       } else {
         const nextEnabled = !existingFav.priceAlertEnabled;
-        await updateDoc(doc(db, 'favorites', favId), {
-          priceAlertEnabled: nextEnabled,
-          baselineMonthlyRentEgp: apt.monthlyRentEgp,
-          baselineDailyRateEgp: apt.dailyRateEgp || 0,
-          monthlyRentEgp: apt.monthlyRentEgp,
-          dailyRateEgp: apt.dailyRateEgp || 0,
-          updatedAt: serverTimestamp(),
-        });
+        const nextList = myFavorites.map((f) =>
+          f.apartmentId === apt.id
+            ? {
+                ...f,
+                priceAlertEnabled: nextEnabled,
+                baselineMonthlyRentEgp: apt.monthlyRentEgp,
+                baselineDailyRateEgp: apt.dailyRateEgp || 0,
+                monthlyRentEgp: apt.monthlyRentEgp,
+                dailyRateEgp: apt.dailyRateEgp || 0,
+                updatedAtMs: Date.now(),
+              }
+            : f
+        );
+        persistLocalFavorites(uid, nextList);
+        if (currentUser && sessionTokenReady) {
+          void updateDoc(doc(db, 'favorites', favId), {
+            priceAlertEnabled: nextEnabled,
+            baselineMonthlyRentEgp: apt.monthlyRentEgp,
+            baselineDailyRateEgp: apt.dailyRateEgp || 0,
+            monthlyRentEgp: apt.monthlyRentEgp,
+            dailyRateEgp: apt.dailyRateEgp || 0,
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+        }
+        if (nextEnabled) {
+          void pushInAppNotification({
+            recipientId: uid,
+            statusType: 'price_drop',
+            relatedEntityType: 'apartment',
+            apartmentId: apt.id,
+            apartmentTitle: apt.title,
+            governorate: apt.governorate,
+            amountEgp: apt.monthlyRentEgp,
+            title: 'تم تفعيل متابعة وتنبيهات الوحدة 🔔',
+            message: `سيصلك إشعار فوري في جرس التنبيهات عند أي تخفيض في سعر «${apt.title}» أو تحديث عليها.`,
+          });
+        }
         showToast(
           nextEnabled
-            ? t(
-                'تم تفعيل تنبيه انخفاض السعر لهذه الوحدة',
-                'Price Drop Alert enabled for this unit'
-              )
-            : t(
-                'تم إيقاف تنبيه انخفاض السعر لهذه الوحدة',
-                'Price Drop Alert paused for this unit'
-              )
+            ? t('تم تفعيل تنبيه انخفاض السعر لهذه الوحدة ✓', 'Price Drop Alert enabled ✓')
+            : t('تم إيقاف تنبيه انخفاض السعر لهذه الوحدة', 'Price Drop Alert paused')
         );
       }
-    } catch (err) {
-      handleSnapshotError(
-        err,
-        existingFav ? OperationType.UPDATE : OperationType.CREATE,
-        `favorites/${favId}`,
-        reportConnectivityIssue
-      );
     } finally {
       setTogglingFavoriteId(null);
     }
   };
 
   const handleRemoveFavoriteById = async (fav: FavoriteRecord) => {
-    if (!currentUser || !sessionTokenReady) return;
+    if (!effectiveUser) return;
     setTogglingFavoriteId(fav.apartmentId);
     try {
-      await deleteDoc(doc(db, 'favorites', fav.id));
-    } catch (err) {
-      handleSnapshotError(
-        err,
-        OperationType.DELETE,
-        `favorites/${fav.id}`,
-        reportConnectivityIssue
-      );
+      const nextList = myFavorites.filter((f) => f.id !== fav.id && f.apartmentId !== fav.apartmentId);
+      persistLocalFavorites(effectiveUser.uid, nextList);
+      if (currentUser && sessionTokenReady) {
+        void deleteDoc(doc(db, 'favorites', fav.id)).catch(() => undefined);
+      }
     } finally {
       setTogglingFavoriteId(null);
     }
@@ -3733,6 +3904,12 @@ export function App() {
                 onRequestSignIn={handleSignIn}
                 onSwitchAccount={handleSwitchAccount}
                 onKycDecisionApplied={(targetUid, decision, note) => {
+                  setVerifiedUserIds((prev) => {
+                    const next = new Set(prev);
+                    if (decision === 'verified') next.add(targetUid);
+                    else next.delete(targetUid);
+                    return next;
+                  });
                   if (userAccountData && userAccountData.uid === targetUid) {
                     const nextUser: UserAccountData = {
                       ...userAccountData,
@@ -3821,17 +3998,7 @@ export function App() {
                 isBlueVerified={
                   selectedProfileUser.uid === (currentUser?.uid || userAccountData?.uid)
                     ? isBlueVerified
-                    : 'isVerified' in selectedProfileUser
-                      ? Boolean(selectedProfileUser.isVerified)
-                      : hasCompleteBasicProfile({
-                          displayName: selectedProfileUser.displayName,
-                          email: selectedProfileUser.email,
-                          phone: selectedProfileUser.phone,
-                        }) &&
-                        Boolean(
-                          ('isTenantVerified' in selectedProfileUser && selectedProfileUser.isTenantVerified) ||
-                            ('isLandlordVerified' in selectedProfileUser && selectedProfileUser.isLandlordVerified)
-                        )
+                    : verifiedUserIds.has(selectedProfileUser.uid)
                 }
                 onClose={() => setSelectedProfileUser(null)}
                 onContactUser={() => {

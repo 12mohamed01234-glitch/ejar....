@@ -1458,6 +1458,26 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                           </span>
                         </div>
                         <h4 className="text-sm font-bold text-slate-900">{bk.apartmentTitle}</h4>
+                        {(bk.status === 'escrow_paid' || bk.status === 'completed') && (() => {
+                          const matchedApt = liveApartmentById.get(bk.apartmentId);
+                          if (!matchedApt) return null;
+                          return (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 w-fit">
+                              <span className="font-semibold">
+                                {t('المنطقة:', 'Location:')} {matchedApt.district}، {matchedApt.governorate}
+                              </span>
+                              <a
+                                href={`https://www.google.com/maps/search/?api=1&query=${matchedApt.lat},${matchedApt.lng}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-bold text-emerald-900 underline"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>{t('الموقع الدقيق والاتجاهات', 'Exact Pin & Directions')}</span>
+                              </a>
+                            </div>
+                          );
+                        })()}
                         <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-700">
                           <span className="font-semibold">
                             {t('الإيجار الشهري:', 'Monthly Rent:')} {formatNumber(bk.monthlyRentEgp || bk.unitPriceEgp || bk.totalRentEgp)} {t('ج.م', 'EGP')}

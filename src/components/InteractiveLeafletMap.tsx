@@ -115,7 +115,7 @@ export const InteractiveLeafletMap: React.FC<InteractiveLeafletMapProps> = ({
     });
   }, [cameraTarget]);
 
-  // Render Markers
+  // Render District Area Clusters & Approximate Neighborhood Circles (never exact unit pins before payment)
   useEffect(() => {
     const map = mapInstanceRef.current;
     const layer = markersLayerRef.current;
@@ -123,76 +123,98 @@ export const InteractiveLeafletMap: React.FC<InteractiveLeafletMapProps> = ({
 
     layer.clearLayers();
 
+    const groups = new Map<string, { governorate: string; district: string; apts: ApartmentRecord[] }>();
     apartments.forEach((apt) => {
-      const isSelected = selectedPinId === apt.id;
-      const color = CATEGORY_COLORS[apt.category] || '#2563eb';
-      const priceText = formatCompactPrice(
-        apt.billingMode === 'daily_or_monthly' && apt.dailyRateEgp > 0
-          ? apt.dailyRateEgp
-          : apt.monthlyRentEgp,
-        lang
-      );
+      const gov = String(apt.governorate || '').trim();
+      const dist = String(apt.district || '').trim() || gov;
+      const key = `${gov}::${dist}`;
+      const existing = groups.get(key);
+      if (existing) existing.apts.push(apt);
+      else groups.set(key, { governorate: gov, district: dist, apts: [apt] });
+    });
 
-      const pinHtml = `
+    groups.forEach((group) => {
+      const count = group.apts.length;
+      const avgLat = group.apts.reduce((s, a) => s + a.lat, 0) / count;
+      const avgLng = group.apts.reduce((s, a) => s + a.lng, 0) / count;
+      // Snap coordinates to ~1km grid so exact unit location is never exposed publicly
+      const areaLat = Math.round(avgLat * 100) / 100;
+      const areaLng = Math.round(avgLng * 100) / 100;
+      const hasSelected = group.apts.some((a) => a.id === selectedPinId);
+
+      // Approximate neighborhood radius circle
+      const areaCircle = L.circle([areaLat, areaLng], {
+        color: hasSelected ? '#1d4ed8' : '#2563eb',
+        fillColor: '#3b82f6',
+        fillOpacity: hasSelected ? 0.22 : 0.12,
+        weight: hasSelected ? 2 : 1.5,
+        dashArray: '5, 5',
+        radius: 950,
+      });
+      layer.addLayer(areaCircle);
+
+      const unitWord =
+        lang === 'ar'
+          ? count === 1
+            ? '1 شقة'
+            : count === 2
+              ? 'شقتان'
+              : `${count} شقق`
+          : `${count} unit${count > 1 ? 's' : ''}`;
+
+      const districtLabel = group.district.slice(0, 22);
+
+      const clusterHtml = `
         <div style="
           display: flex;
           flex-direction: column;
           align-items: center;
           cursor: pointer;
-          transform: ${isSelected ? 'scale(1.18)' : 'scale(1)'};
-          transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-          z-index: ${isSelected ? 999 : 10};
+          transform: ${hasSelected ? 'scale(1.12)' : 'scale(1)'};
+          transition: transform 0.2s ease;
         ">
           <div style="
-            background: ${isSelected ? '#1d4ed8' : '#ffffff'};
-            color: ${isSelected ? '#ffffff' : '#0f172a'};
-            border: 2px solid ${isSelected ? '#ffffff' : color};
-            padding: 2px 7px;
+            background: ${hasSelected ? '#1d4ed8' : '#ffffff'};
+            color: ${hasSelected ? '#ffffff' : '#0f172a'};
+            border: 2px solid ${hasSelected ? '#ffffff' : '#2563eb'};
+            padding: 4px 10px;
             border-radius: 9999px;
             font-size: 11px;
-            font-weight: 700;
-            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.2), 0 2px 4px -2px rgba(0,0,0,0.1);
+            font-weight: 800;
+            box-shadow: 0 4px 10px rgba(15,23,42,0.18);
             white-space: nowrap;
             display: flex;
             align-items: center;
-            gap: 4px;
-            line-height: 1.2;
+            gap: 6px;
           ">
+            <span>${districtLabel}</span>
             <span style="
-              width: 6px;
-              height: 6px;
+              background: ${hasSelected ? '#fbbf24' : '#dbeafe'};
+              color: ${hasSelected ? '#0f172a' : '#1e40af'};
+              padding: 1px 6px;
               border-radius: 9999px;
-              background-color: ${isSelected ? '#fbbf24' : color};
-              display: inline-block;
-            "></span>
-            <span>${priceText}</span>
+              font-size: 10px;
+              font-weight: 800;
+            ">${unitWord}</span>
           </div>
-          <div style="
-            width: 0;
-            height: 0;
-            border-left: 5px solid transparent;
-            border-right: 5px solid transparent;
-            border-top: 6px solid ${isSelected ? '#1d4ed8' : color};
-            margin-top: -1px;
-          "></div>
         </div>
       `;
 
-      const customIcon = L.divIcon({
-        html: pinHtml,
-        className: 'custom-leaflet-pin',
-        iconSize: [60, 28],
-        iconAnchor: [30, 28],
+      const clusterIcon = L.divIcon({
+        html: clusterHtml,
+        className: 'custom-leaflet-cluster',
+        iconSize: [140, 32],
+        iconAnchor: [70, 16],
       });
 
-      const marker = L.marker([apt.lat, apt.lng], { icon: customIcon });
+      const marker = L.marker([areaLat, areaLng], { icon: clusterIcon });
 
       marker.on('click', () => {
-        onSelectPin(apt.id);
+        onSelectPin(group.apts[0].id);
       });
 
       marker.on('dblclick', () => {
-        onSelectApartment(apt);
+        onSelectApartment(group.apts[0]);
       });
 
       layer.addLayer(marker);
