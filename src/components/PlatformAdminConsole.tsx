@@ -5611,10 +5611,19 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
                             {' · '}
                             <span className="font-mono">{u.userId}</span>
                           </div>
-                          <div className="text-sm font-bold text-slate-900">
-                            {u.displayName}
+                          <div className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                            <span>{u.displayName}</span>
+                            {u.kycRecord?.verificationStatus === 'verified' ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                                {t('حساب موثق ✓', 'Verified ✓')}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                                {t('غير موثق', 'Unverified')}
+                              </span>
+                            )}
                             {isSelfAdmin && (
-                              <span className="ms-2 text-xs font-semibold text-blue-700">
+                              <span className="text-xs font-semibold text-blue-700">
                                 ({t('حساب صاحب الموقع', 'Site Owner')})
                               </span>
                             )}
@@ -6181,28 +6190,62 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
           </div>
 
           {/* 3. Active & Completed Escrow Contracts */}
+          {(() => {
+            const approvedTenantIds = new Set(
+              allTenantVerifications.filter((tv) => tv.verificationStatus === 'verified').map((tv) => tv.userId)
+            );
+            const uniqueBookerIds = Array.from(new Set(allBookings.map((b) => b.tenantId).filter(Boolean)));
+            const verifiedBookersCount = uniqueBookerIds.filter((id) => approvedTenantIds.has(id)).length;
+            const unverifiedBookersCount = uniqueBookerIds.length - verifiedBookersCount;
+
+            return (
           <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-            <h2 className="text-base font-bold text-slate-900">
-              {t(
-                `إدارة عقود الضمان المدفوعة (${formatNumber(allBookings.length)})`,
-                `Paid Escrow Contracts (${formatNumber(allBookings.length)})`
-              )}
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                {t(
+                  `إدارة عقود الضمان المدفوعة وكشف الحجوزات الفعلي (${formatNumber(allBookings.length)})`,
+                  `Paid Escrow Contracts & Real Bookings (${formatNumber(allBookings.length)})`
+                )}
+              </h2>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+                  {t('الأشخاص الحاجزون فعلياً:', 'Unique Bookers:')} {formatNumber(uniqueBookerIds.length)}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+                  {t('موثقين:', 'Verified:')} {formatNumber(verifiedBookersCount)}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {t('غير موثقين:', 'Unverified:')} {formatNumber(unverifiedBookersCount)}
+                </span>
+              </div>
+            </div>
 
             {allBookings.length === 0 ? (
               <p className="text-xs text-slate-500">
-                {t('لا توجد عقود مدفوعة حالياً.', 'No paid escrow bookings yet.')}
+                {t('لا توجد عقود مدفوعة أو حجوزات فعلية حتى الآن (0 معاملات).', 'No paid escrow bookings yet (0 transactions).')}
               </p>
             ) : (
               <div className="space-y-3">
-                {allBookings.map((bk) => (
+                {allBookings.map((bk) => {
+                  const isTenantVerified = approvedTenantIds.has(bk.tenantId);
+                  return (
                   <div
                     key={bk.id}
                     className="border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-1">
-                      <div className="text-xs text-slate-500">
-                        {bk.tenantDisplayName} · {bk.paymentReference} ·{' '}
+                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-800">{bk.tenantDisplayName}</span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            isTenantVerified
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {isTenantVerified ? t('موثق ✓', 'Verified ✓') : t('غير موثق', 'Unverified')}
+                        </span>
+                        <span>· {bk.paymentReference} ·</span>
                         <span className="font-semibold text-slate-900">{bk.status}</span>
                       </div>
                       <div className="text-sm font-bold text-slate-900">{bk.apartmentTitle}</div>
@@ -6242,10 +6285,13 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
+            );
+          })()}
         </div>
       )}
 

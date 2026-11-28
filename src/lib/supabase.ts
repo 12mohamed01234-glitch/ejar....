@@ -1071,50 +1071,9 @@ export async function unbanSupabaseUser(userId: string): Promise<BannedUserRecor
   return nextList;
 }
 
-// Auto-seed initial apartments into Supabase if table is currently empty
+// Auto-seeding disabled: platform starts 100% clean with real user-created listings only
 export async function autoSeedSupabaseApartments(): Promise<void> {
-  try {
-    const { count, error } = await supabase
-      .from('apartments')
-      .select('id', { count: 'exact', head: true });
-
-    if (error || count === null) return;
-    if (count === 0) {
-      const rows = SHOWCASE_APARTMENTS.map((record) => ({
-        id: record.id,
-        owner_id: record.ownerId,
-        owner_display_name: record.ownerDisplayName,
-        owner_phone: record.ownerPhone || '01012345678',
-        title: record.title,
-        description: record.description,
-        category: record.category,
-        billing_mode: record.billingMode,
-        monthly_rent_egp: record.monthlyRentEgp,
-        daily_rate_egp: record.dailyRateEgp,
-        student_beds_count: record.studentBedsCount,
-        student_price_per_bed_egp: record.studentPricePerBedEgp,
-        governorate: record.governorate,
-        district: record.district,
-        lat: record.lat,
-        lng: record.lng,
-        bedrooms: record.bedrooms,
-        bathrooms: record.bathrooms,
-        area_sqm: record.areaSqm,
-        furnishing: record.furnishing,
-        image_key: record.imageKey,
-        has_virtual_tour: record.hasVirtualTour,
-        panorama_360_key: record.panorama360Key || 'none',
-        verification_status: 'verified',
-        availability_status: 'available',
-        commission_rate_pct: 10,
-      }));
-
-      const { error: seedError } = await supabase.from('apartments').upsert(rows, { onConflict: 'id' });
-      assertNoError(seedError, 'تهيئة العقارات');
-    }
-  } catch (err) {
-    console.warn('[Supabase Apartments] Seed skipped:', err);
-  }
+  return;
 }
 
 // ==============================================================================

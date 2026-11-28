@@ -2052,7 +2052,18 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
               </div>
 
               {/* Real Summary Counters */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <span className="text-[11px] text-slate-500 block">{t('الأشخاص الحاجزون فعلياً', 'Unique Bookers')}</span>
+                  <span className="font-mono font-extrabold text-base text-slate-900">
+                    {formatNumber(
+                      new Set([
+                        ...landlordPayments.map((p) => p.userId).filter(Boolean),
+                        ...myLandlordBookings.map((b) => b.tenantId).filter(Boolean),
+                      ]).size
+                    )}
+                  </span>
+                </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
                   <span className="text-[11px] text-slate-500 block">{t('إجمالي المعاملات الحقيقية', 'Real Transactions')}</span>
                   <span className="font-mono font-extrabold text-base text-slate-900">

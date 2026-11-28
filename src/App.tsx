@@ -1960,81 +1960,7 @@ export function App() {
     };
   }, [authReady, sessionTokenReady, currentUser, isAdmin, reportConnectivityIssue]);
 
-  // Auto-seed missing showcase units when Admin signs in (after snapshots load & verifying server state)
-  useEffect(() => {
-    if (
-      !authReady ||
-      !sessionTokenReady ||
-      !currentUser ||
-      !isAdmin ||
-      !adminAptsLoaded ||
-      !adminBookingsLoaded ||
-      adminAutoSeedRef.current
-    ) {
-      return;
-    }
-    if (allAdminApartments.length === 0 && allAdminBookings.length === 0) {
-      adminAutoSeedRef.current = true;
-      void (async () => {
-        try {
-          const [aptSnap, bookingSnap, settingsSnap] = await Promise.all([
-            getDocsFromServer(collection(db, 'apartments')),
-            getDocsFromServer(collection(db, 'bookings')),
-            getDocFromServer(doc(db, 'platformSettings', 'config')).catch(() => null),
-          ]);
-          const existingIds = new Set(aptSnap.docs.map((d) => d.id));
-          const bookedIds = new Set(bookingSnap.docs.map((d) => d.id));
-          const liveSettings =
-            settingsSnap && settingsSnap.exists()
-              ? normalizePlatformSettings(settingsSnap.data() as Record<string, unknown>)
-              : platformSettings;
-          const removedSet = new Set(liveSettings.removedShowcaseIds);
-          const missing = SHOWCASE_APARTMENTS.filter(
-            (s) => !existingIds.has(s.id) && !bookedIds.has(s.id) && !removedSet.has(s.id)
-          );
-          if (missing.length === 0) return;
-
-          const batch = writeBatch(db);
-          for (const item of missing) {
-            const hash = await computeTextSha256(item.id);
-            batch.set(
-              doc(db, 'apartments', item.id),
-              buildShowcaseSeedPayload(item, currentUser.uid, liveSettings)
-            );
-            batch.set(doc(db, 'apartments', item.id, 'legalDocs', 'dossier'), {
-              ownerId: currentUser.uid,
-              apartmentId: item.id,
-              nationalIdNumber: '28801010104455',
-              ownerPhone: '01022334455',
-              exactAddress: `${item.district} — وحدة موثقة بسجل منصة إيجار`,
-              propertyRegistryNumber: `REG-${item.id.slice(-6).toUpperCase()}`,
-              titleDeedFileName: `${item.id}_deed.pdf`,
-              titleDeedSha256: hash,
-              utilityBillFileName: `${item.id}_utility.pdf`,
-              utilityBillSha256: hash,
-              ownerIbanOrInstapay: 'verified.landlord@instapay',
-              digitalSignatureName: `${item.ownerDisplayName} الموثق`.slice(0, 80),
-              exclusivityClauseAccepted: true,
-              createdAt: serverTimestamp(),
-            });
-          }
-          await batch.commit();
-        } catch (err) {
-          console.warn('Admin showcase auto-sync skipped:', err);
-        }
-      })();
-    }
-  }, [
-    authReady,
-    sessionTokenReady,
-    currentUser,
-    isAdmin,
-    adminAptsLoaded,
-    adminBookingsLoaded,
-    allAdminApartments.length,
-    allAdminBookings.length,
-    platformSettings,
-  ]);
+  // Auto-seeding showcase units disabled so platform starts 100% clean with real user data only
 
   // Auto-backfill anonymized /bookingDemandSignals for any historical completed bookings when Admin is active
   useEffect(() => {
@@ -3697,8 +3623,12 @@ export function App() {
                     setActiveTab('kyc');
                     return;
                   }
-                  const userApt = mergedExploreApartments.find((a) => a.ownerId === selectedProfileUser.uid) || SHOWCASE_APARTMENTS[0];
+                  const userApt = mergedExploreApartments.find((a) => a.ownerId === selectedProfileUser.uid) || mergedExploreApartments[0];
                   setSelectedProfileUser(null);
+                  if (!userApt) {
+                    showToast(t('لا توجد وحدة مرتبطة بهذا الحساب حالياً للمراسلة.', 'No apartment available to open chat for this user yet.'));
+                    return;
+                  }
                   setChatModalTarget({ apartment: userApt, thread: null });
                 }}
                 onSelectApartment={(apt) => {

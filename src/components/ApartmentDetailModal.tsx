@@ -891,61 +891,87 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                   </div>
 
                   <div className="text-end">
-                    <div className="inline-flex items-center gap-1.5 font-mono tabular-nums text-base font-extrabold text-slate-900">
-                      <Star className="w-5 h-5 fill-amber-400 text-amber-400" />
-                      <span>{reputation.reviewCount > 0 ? reputation.combinedAverageRating.toFixed(1) : '4.9'}</span>
-                      <span className="text-xs font-normal text-slate-400">/ 5.0</span>
-                    </div>
-                    <div className="text-[11px] text-emerald-700 font-semibold">
-                      {t('تقييم ممتاز من المستأجرين السابقين', 'Excellent previous tenant rating')}
-                    </div>
+                    {reputation.reviewCount > 0 ? (
+                      <>
+                        <div className="inline-flex items-center gap-1.5 font-mono tabular-nums text-base font-extrabold text-slate-900">
+                          <Star className="w-5 h-5 fill-amber-400 text-amber-400" />
+                          <span>{reputation.combinedAverageRating.toFixed(1)}</span>
+                          <span className="text-xs font-normal text-slate-400">/ 5.0</span>
+                        </div>
+                        <div className="text-[11px] text-emerald-700 font-semibold">
+                          {t(`بناءً على ${reputation.reviewCount} تقييم فعلي`, `Based on ${reputation.reviewCount} real review(s)`)}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="inline-flex items-center gap-1.5 font-mono tabular-nums text-base font-extrabold text-slate-500">
+                          <Star className="w-5 h-5 text-slate-300" />
+                          <span>0.0</span>
+                          <span className="text-xs font-normal text-slate-400">/ 5.0</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-semibold">
+                          {t('وحدة جديدة · 0 تقييمات حتى الآن', 'New listing · 0 reviews yet')}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {/* 5-Star Category Breakdown Bars */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 py-2">
-                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/70 text-xs space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-600 font-medium">🧼 {t('نظافة الوحدة', 'Cleanliness')}</span>
-                      <span className="font-mono font-bold text-slate-900">4.9 / 5</span>
+                {/* 5-Star Category Breakdown Bars — shown only when real reviews exist */}
+                {reputation.reviewCount > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 py-2">
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/70 text-xs space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-600 font-medium">🏠 {t('تقييم الوحدة', 'Unit Rating')}</span>
+                        <span className="font-mono font-bold text-slate-900">{reputation.averageApartmentRating.toFixed(1)} / 5</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 rounded-full"
+                          style={{ width: `${Math.min(100, (reputation.averageApartmentRating / 5) * 100)}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                      <div className="h-full bg-emerald-500 w-[98%] rounded-full" />
-                    </div>
-                  </div>
 
-                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/70 text-xs space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-600 font-medium">🎯 {t('دقة ومطابقة الوصف', 'Listing Accuracy')}</span>
-                      <span className="font-mono font-bold text-slate-900">4.8 / 5</span>
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/70 text-xs space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-600 font-medium">🤝 {t('تقييم المالك', 'Landlord Rating')}</span>
+                        <span className="font-mono font-bold text-slate-900">{reputation.averageLandlordRating.toFixed(1)} / 5</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-blue-600 rounded-full"
+                          style={{ width: `${Math.min(100, (reputation.averageLandlordRating / 5) * 100)}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                      <div className="h-full bg-blue-600 w-[96%] rounded-full" />
-                    </div>
-                  </div>
 
-                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/70 text-xs space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-600 font-medium">🤝 {t('أمانة وسرعة التواصل', 'Communication')}</span>
-                      <span className="font-mono font-bold text-slate-900">5.0 / 5</span>
-                    </div>
-                    <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                      <div className="h-full bg-amber-500 w-[100%] rounded-full" />
+                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/70 text-xs space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-600 font-medium">✓ {t('نسبة الثقة', 'Trust Ratio')}</span>
+                        <span className="font-mono font-bold text-slate-900">{reputation.trustedRatioPct}%</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-amber-500 rounded-full"
+                          style={{ width: `${Math.min(100, reputation.trustedRatioPct)}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* Reviews List */}
                 <div className="space-y-3 pt-2 border-t border-slate-100">
                   <div className="flex items-center justify-between text-xs font-bold text-slate-900">
-                    <span>{t('آراء وتقييمات المستأجرين الموثقين:', 'Verified Tenant Reviews:')}</span>
-                    <span className="text-slate-400 font-normal">
-                      {reputation.reviews.length > 0 ? reputation.reviews.length : 3} {t('تقييمات معتمدة', 'reviews')}
+                    <span>{t('آراء وتقييمات المستأجرين الفعليين:', 'Verified Tenant Reviews:')}</span>
+                    <span className="text-slate-500 font-normal">
+                      {reputation.reviews.length} {t('تقييم', 'reviews')}
                     </span>
                   </div>
 
                   {reputation.reviews.length > 0 ? (
-                    reputation.reviews.slice(0, 3).map((rev) => (
+                    reputation.reviews.slice(0, 5).map((rev) => (
                       <div
                         key={rev.id}
                         className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2 text-xs"
@@ -954,7 +980,7 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                           <div className="flex items-center gap-1.5">
                             <span className="font-bold text-slate-900">{rev.tenantDisplayName}</span>
                             <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                              {t('مستأجر موثق بعقد رسمي', 'Verified Tenant')}
+                              {t('مستأجر موثق بعقد فعلي', 'Verified Tenant')}
                             </span>
                           </div>
                           <div className="flex items-center gap-1 text-amber-500 font-mono font-bold">
@@ -969,50 +995,11 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                       </div>
                     ))
                   ) : (
-                    <div className="space-y-2.5">
-                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-1.5 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-slate-900">م. كريم الدسوقي</span>
-                            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                              {t('مستأجر موثق بعقد رسمي', 'Verified Tenant')}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 text-amber-500 font-mono font-bold">
-                            <Star className="w-3.5 h-3.5 fill-amber-400" />
-                            <span>5/5</span>
-                            <span className="text-slate-400 font-normal ms-1 text-[10px]">· {t('منذ شهرين', '2 months ago')}</span>
-                          </div>
-                        </div>
-                        <p className="text-slate-600 leading-relaxed">
-                          {t(
-                            'الشقة نظيفة جداً ومطابقة تماماً للجولة الافتراضية 360°. المالك قمة في الذوق والاحترام واستلمت المفتاح فور تأكيد الحجز.',
-                            'The apartment is spotless and 100% matched the 360 tour. The landlord was very respectful and key handover was instant.'
-                          )}
-                        </p>
-                      </div>
-
-                      <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-1.5 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-slate-900">د. منى عبد الرحمن</span>
-                            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                              {t('مستأجر موثق بعقد رسمي', 'Verified Tenant')}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 text-amber-500 font-mono font-bold">
-                            <Star className="w-3.5 h-3.5 fill-amber-400" />
-                            <span>5/5</span>
-                            <span className="text-slate-400 font-normal ms-1 text-[10px]">· {t('منذ 3 أسابيع', '3 weeks ago')}</span>
-                          </div>
-                        </div>
-                        <p className="text-slate-600 leading-relaxed">
-                          {t(
-                            'تجربة ممتازة ونظام الحجز عبر المنصة وفّر حماية كاملة للمبلغ حتى استلام الوحدة. أنصح بالتعامل مع هذا المالك.',
-                            'Great experience, escrow protection gave total peace of mind until check-in. Highly recommended.'
-                          )}
-                        </p>
-                      </div>
+                    <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-xs text-slate-500 text-center">
+                      {t(
+                        'لا توجد تقييمات لهذه الوحدة حتى الآن — ستظهر هنا التقييمات الحقيقية بعد إتمام أول حجز فعلي.',
+                        'No reviews yet — real tenant reviews will appear here after completed bookings.'
+                      )}
                     </div>
                   )}
                 </div>

@@ -64,7 +64,7 @@ export const PublicProfilePage: React.FC<PublicProfilePageProps> = ({
   const avgRating =
     userReviews.length > 0
       ? userReviews.reduce((sum, r) => sum + (r.rating || 5), 0) / userReviews.length
-      : 5.0;
+      : 0;
 
   // Filter landlord apartments if user is landlord
   const landlordApartments = apartments.filter(
@@ -129,12 +129,12 @@ export const PublicProfilePage: React.FC<PublicProfilePageProps> = ({
                 {user.role === 'landlord' ? (
                   <>
                     <Building className="w-3 h-3" />
-                    <span>{t('مالك عقارات معتمد', 'Certified Landlord')}</span>
+                    <span>{verified ? t('مالك عقارات موثق', 'Verified Landlord') : t('مالك عقارات', 'Landlord')}</span>
                   </>
                 ) : (
                   <>
                     <User className="w-3 h-3" />
-                    <span>{t('مستأجر موثق', 'Verified Tenant')}</span>
+                    <span>{verified ? t('مستأجر موثق', 'Verified Tenant') : t('مستأجر', 'Tenant')}</span>
                   </>
                 )}
               </span>
@@ -150,10 +150,12 @@ export const PublicProfilePage: React.FC<PublicProfilePageProps> = ({
               <div className="text-center">
                 <div className="flex items-center justify-center gap-1 text-amber-300 font-extrabold text-sm">
                   <Star className="w-4 h-4 fill-amber-300 text-amber-300" />
-                  <span>{avgRating.toFixed(1)}</span>
+                  <span>{userReviews.length > 0 ? avgRating.toFixed(1) : '0.0'}</span>
                 </div>
                 <span className="text-[10px] text-blue-200">
-                  {userReviews.length} {t('تقييمات', 'Reviews')}
+                  {userReviews.length > 0
+                    ? `${userReviews.length} ${t('تقييمات', 'Reviews')}`
+                    : t('حساب جديد · 0 تقييمات', 'New · 0 Reviews')}
                 </span>
               </div>
               <div className="w-px h-6 bg-white/20" />
