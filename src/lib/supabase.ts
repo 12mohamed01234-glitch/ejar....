@@ -423,6 +423,40 @@ export async function checkSupabaseConnection(): Promise<SupabaseHealth> {
 // ==============================================================================
 // 1. PROFILES & USER ACCOUNTS SERVICE
 // ==============================================================================
+export function mapSupabaseProfileRow(row: Record<string, unknown>): UserAccountData {
+  const email = String(row.email || '');
+  const isLandlordVerified = Boolean(row.is_landlord_verified);
+  const isTenantVerified = Boolean(row.is_tenant_verified);
+  const resolvedKycStatus =
+    (row.kyc_status as UserAccountData['kycStatus']) ||
+    (isLandlordVerified || isTenantVerified ? 'verified' : 'unverified');
+
+  return {
+    uid: String(row.id || ''),
+    displayName: String(row.display_name || email.split('@')[0] || 'مستخدم'),
+    email,
+    phone: String(row.phone || ''),
+    role: row.role === 'landlord' ? 'landlord' : 'tenant',
+    photoUrl: row.photo_url ? String(row.photo_url) : undefined,
+    isLandlordVerified,
+    isTenantVerified,
+    kycStatus: resolvedKycStatus,
+    kycReviewNote: row.kyc_review_note ? String(row.kyc_review_note) : undefined,
+    nationalIdNumber: row.national_id_number ? String(row.national_id_number) : undefined,
+    nationalIdFrontUrl: row.national_id_front_url ? String(row.national_id_front_url) : undefined,
+    nationalIdBackUrl: row.national_id_back_url ? String(row.national_id_back_url) : undefined,
+    ownershipDocUrl: row.ownership_doc_url ? String(row.ownership_doc_url) : undefined,
+    selfiePhotoUrl: row.selfie_photo_url ? String(row.selfie_photo_url) : undefined,
+    facialLivenessVerified: Boolean(row.facial_liveness_verified),
+    facialMatchScore:
+      typeof row.facial_match_score === 'number'
+        ? row.facial_match_score
+        : Number(row.facial_match_score) || 0,
+    isAdmin: Boolean(row.is_admin),
+    createdAtMs: row.created_at ? new Date(String(row.created_at)).getTime() : Date.now(),
+  };
+}
+
 export async function getSupabaseProfile(userId: string): Promise<UserAccountData | null> {
   try {
     const { data, error } = await supabase
@@ -437,31 +471,7 @@ export async function getSupabaseProfile(userId: string): Promise<UserAccountDat
     }
     if (!data) return null;
 
-    const resolvedKycStatus = (data.kyc_status as UserAccountData['kycStatus']) ||
-      (data.is_landlord_verified || data.is_tenant_verified ? 'verified' : 'unverified');
-
-    const userData: UserAccountData = {
-      uid: data.id,
-      displayName: data.display_name || data.email?.split('@')[0] || 'مستخدم',
-      email: data.email,
-      phone: data.phone || '',
-      role: data.role || 'tenant',
-      photoUrl: data.photo_url || undefined,
-      isLandlordVerified: Boolean(data.is_landlord_verified),
-      isTenantVerified: Boolean(data.is_tenant_verified),
-      kycStatus: resolvedKycStatus,
-      kycReviewNote: data.kyc_review_note ? String(data.kyc_review_note) : undefined,
-      nationalIdNumber: data.national_id_number ? String(data.national_id_number) : undefined,
-      nationalIdFrontUrl: data.national_id_front_url ? String(data.national_id_front_url) : undefined,
-      nationalIdBackUrl: data.national_id_back_url ? String(data.national_id_back_url) : undefined,
-      ownershipDocUrl: data.ownership_doc_url ? String(data.ownership_doc_url) : undefined,
-      selfiePhotoUrl: data.selfie_photo_url ? String(data.selfie_photo_url) : undefined,
-      facialLivenessVerified: Boolean(data.facial_liveness_verified),
-      facialMatchScore: typeof data.facial_match_score === 'number' ? data.facial_match_score : Number(data.facial_match_score) || 0,
-      isAdmin: Boolean(data.is_admin),
-      createdAtMs: new Date(data.created_at).getTime(),
-    };
-
+    const userData = mapSupabaseProfileRow(data as Record<string, unknown>);
     setLocal(`user_${userId}`, userData);
     return userData;
   } catch (err) {

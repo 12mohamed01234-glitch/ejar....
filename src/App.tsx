@@ -160,6 +160,9 @@ import {
   upsertSupabaseProfile,
   getSupabaseProfile,
   getSupabaseProfileByEmail,
+  mapSupabaseProfileRow,
+  fetchSupabasePlatformSettings,
+  globalSettingsChannel,
   checkSupabaseConnection,
   fetchSupabaseBannedUsers,
   banSupabaseUser,
@@ -1466,55 +1469,258 @@ export function App() {
 
     initSupabase();
 
-    // Supabase Real-Time Broadcast Channel for Apartments
-    const channel = supabase
+    // Supabase Real-Time Channels for Apartments & Platform Settings
+    const aptsChannel = supabase
       .channel('public:apartments')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'apartments' },
         async () => {
           const fresh = await fetchSupabaseApartments();
-          if (isMounted && fresh && fresh.length > 0) {
+          if (isMounted && fresh) {
             setVerifiedDbApartments(fresh);
           }
         }
       )
       .subscribe();
 
+    const settingsDbChannel = supabase
+      .channel('public:platform_settings')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles', filter: 'id=eq.__platform_settings__' },
+        async () => {
+          const freshSettings = await fetchSupabasePlatformSettings();
+          if (isMounted && freshSettings) {
+            setPlatformSettings(freshSettings);
+          }
+        }
+      )
+      .subscribe();
+
+    globalSettingsChannel.on('broadcast', { event: 'settings_update' }, (msg) => {
+      if (isMounted && msg?.payload) {
+        setPlatformSettings(normalizePlatformSettings(msg.payload as Record<string, unknown>));
+      }
+    });
+
     return () => {
       isMounted = false;
-      supabase.removeChannel(channel);
+      supabase.removeChannel(aptsChannel);
+      supabase.removeChannel(settingsDbChannel);
     };
   }, []);
 
-  // Supabase User Data Sync (Wallet & Bookings)
+  // Helper to apply live profile & KYC changes immediately across all app states
+  const applyLiveProfileSync = useCallback(
+    (freshProfile: UserAccountData, notifyKycChange = false) => {
+      setUserAccountData((prev) => {
+        if (notifyKycChange && prev && prev.kycStatus !== freshProfile.kycStatus) {
+          if (freshProfile.kycStatus === 'verified') {
+            showToast(
+              t(
+                'تم اعتماد توثيق حسابك رسمياً من الإدارة وتفعيل شارة التوثيق الزرقاء ✓',
+                'Your identity verification has been officially approved by admin ✓'
+              )
+            );
+          } else if (freshProfile.kycStatus === 'rejected') {
+            showToast(
+              t(
+                `تم رفض طلب التوثيق: ${freshProfile.kycReviewNote || 'يرجى مراجعة البيانات والمستندات'}`,
+                `Verification rejected: ${freshProfile.kycReviewNote || 'Please review your documents'}`
+              )
+            );
+          }
+        }
+        return freshProfile;
+      });
+      try {
+        localStorage.setItem('ejar_custom_user', JSON.stringify(freshProfile));
+      } catch {}
+
+      if (freshProfile.nationalIdNumber || (freshProfile.kycStatus && freshProfile.kycStatus !== 'unverified')) {
+        const mappedStatus: LandlordVerificationRecord['status'] =
+          freshProfile.kycStatus === 'verified'
+            ? 'verified'
+            : freshProfile.kycStatus === 'rejected'
+              ? 'rejected'
+              : 'pending_review';
+        setMyLandlordVerification((prev) => ({
+          ...(prev || {
+            uid: freshProfile.uid,
+            fullName: freshProfile.displayName,
+            nationalIdNumber: freshProfile.nationalIdNumber || '',
+            ownerPhone: freshProfile.phone || '',
+            governorate: 'القاهرة',
+            district: '',
+            ownershipDocType: 'title_deed',
+            facialMatchScore: freshProfile.facialMatchScore || 0,
+            submittedAtMs: Date.now(),
+            badgeLabelAr:
+              mappedStatus === 'verified' ? 'مالك موثق بالهوية والملكية والتحقق البيومتري' : 'طلب توثيق قيد المراجعة',
+            badgeLabelEn: mappedStatus === 'verified' ? 'Verified Landlord' : 'Pending Review',
+          }),
+          uid: freshProfile.uid,
+          fullName: freshProfile.displayName,
+          ownerPhone: freshProfile.phone || prev?.ownerPhone || '',
+          nationalIdNumber: freshProfile.nationalIdNumber || prev?.nationalIdNumber || '',
+          nationalIdFrontUrl: freshProfile.nationalIdFrontUrl || prev?.nationalIdFrontUrl,
+          nationalIdBackUrl: freshProfile.nationalIdBackUrl || prev?.nationalIdBackUrl,
+          ownershipDocUrl: freshProfile.ownershipDocUrl || prev?.ownershipDocUrl,
+          selfiePhotoUrl: freshProfile.selfiePhotoUrl || prev?.selfiePhotoUrl,
+          facialMatchScore: freshProfile.facialMatchScore ?? prev?.facialMatchScore ?? 0,
+          status: mappedStatus,
+          rejectionReason: freshProfile.kycReviewNote,
+          verifiedAtMs: mappedStatus === 'verified' ? prev?.verifiedAtMs || Date.now() : undefined,
+        }));
+      }
+
+      if (freshProfile.nationalIdNumber || freshProfile.selfiePhotoUrl) {
+        const mappedKycStatus: KycVerificationData['status'] =
+          freshProfile.kycStatus === 'verified'
+            ? 'approved'
+            : freshProfile.kycStatus === 'rejected'
+              ? 'rejected'
+              : 'pending_review';
+        setMyKycData((prev) => ({
+          ...(prev || {
+            fullName: freshProfile.displayName,
+            nationalId: freshProfile.nationalIdNumber || '',
+            phone: freshProfile.phone || '',
+            governorate: 'القاهرة',
+            idFrontPhotoUrl: freshProfile.nationalIdFrontUrl || null,
+            idBackPhotoUrl: freshProfile.nationalIdBackUrl || null,
+            selfiePhotoUrl: freshProfile.selfiePhotoUrl || null,
+            facialMatchScore: freshProfile.facialMatchScore || 0,
+            submittedAtMs: Date.now(),
+            status: mappedKycStatus,
+          }),
+          fullName: freshProfile.displayName,
+          nationalId: freshProfile.nationalIdNumber || prev?.nationalId || '',
+          phone: freshProfile.phone || prev?.phone || '',
+          idFrontPhotoUrl: freshProfile.nationalIdFrontUrl || prev?.idFrontPhotoUrl || null,
+          idBackPhotoUrl: freshProfile.nationalIdBackUrl || prev?.idBackPhotoUrl || null,
+          selfiePhotoUrl: freshProfile.selfiePhotoUrl || prev?.selfiePhotoUrl || null,
+          facialMatchScore: freshProfile.facialMatchScore ?? prev?.facialMatchScore ?? 0,
+          status: mappedKycStatus,
+        }));
+      }
+    },
+    [showToast, t]
+  );
+
+  // Supabase User Data Sync + Realtime Subscriptions + Tab Visibility/Focus Re-sync
   useEffect(() => {
     const activeUid = userAccountData?.uid || currentUser?.uid;
     if (!activeUid) return;
 
     let isMounted = true;
-    async function syncUserData(uid: string) {
-      try {
-        const liveWallet = await fetchSupabaseWallet(uid);
-        if (isMounted && liveWallet) {
-          setWallet(liveWallet);
-        }
+    let lastSyncMs = 0;
 
-        const liveBookings = await fetchSupabaseBookings(uid);
-        if (isMounted && liveBookings && liveBookings.length > 0) {
+    async function syncUserData(uid: string, force = false) {
+      const now = Date.now();
+      if (!force && now - lastSyncMs < 3000) return;
+      lastSyncMs = now;
+      try {
+        const [freshProfile, liveWallet, liveBookings, freshApts, freshSettings] = await Promise.all([
+          getSupabaseProfile(uid).catch(() => null),
+          fetchSupabaseWallet(uid).catch(() => null),
+          fetchSupabaseBookings(uid).catch(() => null),
+          fetchSupabaseApartments().catch(() => null),
+          fetchSupabasePlatformSettings().catch(() => null),
+        ]);
+
+        if (!isMounted) return;
+        if (freshProfile) applyLiveProfileSync(freshProfile, true);
+        if (liveWallet) setWallet(liveWallet);
+        if (liveBookings) {
           if (userAccountData?.role === 'landlord') {
             setMyLandlordBookings(liveBookings);
           } else {
             setMyTenantBookings(liveBookings);
           }
         }
+        if (freshApts) setVerifiedDbApartments(freshApts);
+        if (freshSettings) setPlatformSettings(freshSettings);
       } catch (err) {
         console.warn('[Supabase User Sync] Notice:', err);
       }
     }
 
-    syncUserData(activeUid);
-  }, [userAccountData?.uid, currentUser?.uid, userAccountData?.role]);
+    void syncUserData(activeUid, true);
+
+    const userRealtimeChannel = supabase
+      .channel(`ejar_user_realtime_${activeUid}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles', filter: `id=eq.${activeUid}` },
+        (payload) => {
+          if (!isMounted) return;
+          if (payload.new && typeof payload.new === 'object') {
+            const fresh = mapSupabaseProfileRow(payload.new as Record<string, unknown>);
+            applyLiveProfileSync(fresh, true);
+          } else {
+            void syncUserData(activeUid, true);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bookings' },
+        () => {
+          if (!isMounted) return;
+          void fetchSupabaseBookings(activeUid).then((liveBookings) => {
+            if (!isMounted || !liveBookings) return;
+            if (userAccountData?.role === 'landlord') setMyLandlordBookings(liveBookings);
+            else setMyTenantBookings(liveBookings);
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'payments' },
+        () => {
+          if (!isMounted) return;
+          void fetchSupabaseWallet(activeUid).then((w) => {
+            if (isMounted && w) setWallet(w);
+          });
+          void fetchSupabaseBookings(activeUid).then((liveBookings) => {
+            if (!isMounted || !liveBookings) return;
+            if (userAccountData?.role === 'landlord') setMyLandlordBookings(liveBookings);
+            else setMyTenantBookings(liveBookings);
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'electronic_contracts' },
+        () => {
+          if (!isMounted) return;
+          void fetchSupabaseBookings(activeUid).then((liveBookings) => {
+            if (!isMounted || !liveBookings) return;
+            if (userAccountData?.role === 'landlord') setMyLandlordBookings(liveBookings);
+            else setMyTenantBookings(liveBookings);
+          });
+        }
+      )
+      .subscribe();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void syncUserData(activeUid, false);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      isMounted = false;
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      supabase.removeChannel(userRealtimeChannel);
+    };
+  }, [userAccountData?.uid, currentUser?.uid, userAccountData?.role, applyLiveProfileSync]);
 
   // Signed-in User Scoped Listeners (Gated strictly on verified `sessionTokenReady`)
   useEffect(() => {

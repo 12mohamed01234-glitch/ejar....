@@ -2959,6 +2959,20 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
 
   useEffect(() => {
     void loadKycReviewQueue();
+    const adminRealtimeChannel = supabase
+      .channel('admin_kyc_payments_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles' },
+        () => {
+          void loadKycReviewQueue();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(adminRealtimeChannel);
+    };
   }, []);
 
   const handleAdminKycProfileDecision = async (
