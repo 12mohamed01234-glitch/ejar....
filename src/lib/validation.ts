@@ -105,6 +105,16 @@ export function isUserFullyVerifiedForBadge(params: {
   hasKycIdAndLiveness?: boolean;
   tenantVerificationStatus?: VerificationStatus | null;
 }): boolean {
+  if (
+    params.landlordVerification?.status === 'pending_review' ||
+    params.landlordVerification?.status === 'rejected' ||
+    params.kycStatus === 'pending_review' ||
+    params.kycStatus === 'rejected' ||
+    params.kycStatus === 'unverified'
+  ) {
+    return false;
+  }
+
   const effectivePhone =
     params.phone || params.landlordVerification?.ownerPhone || null;
 

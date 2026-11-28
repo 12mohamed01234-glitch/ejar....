@@ -106,8 +106,45 @@ export default async function handler(
                 : reqUnit === 'student_bed' && Number(apt.student_price_per_bed_egp) > 0
                   ? Number(apt.student_price_per_bed_egp) * beds
                   : Number(apt.monthly_rent_egp) || 0;
-            const ratePct = Math.max(0, Math.min(100, Math.round(Number(apt.commission_rate_pct) || 10)));
-            const serverExpectedEgp = Math.round(unitPrice * (ratePct / 100));
+
+            // Read live admin platform settings if available so category rate changes apply immediately
+            let adminRatePct: number | null = null;
+            try {
+              const { data: settingsRow } = await sb
+                .from('profiles')
+                .select('ownership_doc_url')
+                .eq('id', '__platform_settings__')
+                .maybeSingle();
+              if (settingsRow?.ownership_doc_url) {
+                const parsedSettings = JSON.parse(String(settingsRow.ownership_doc_url)) as Record<string, unknown>;
+                const catFieldMap: Record<string, string> = {
+                  family_apartment: 'familyApartmentCommissionPct',
+                  whole_house: 'wholeHouseCommissionPct',
+                  hotel_room: 'hotelRoomCommissionPct',
+                  industrial_factory: 'industrialFactoryCommissionPct',
+                  student_housing: 'studentHousingCommissionPct',
+                };
+                const catField = catFieldMap[String(apt.category || '')];
+                const catVal = catField ? Number(parsedSettings[catField]) : NaN;
+                const baseVal = Number(parsedSettings.commissionRatePct);
+                if (Number.isFinite(catVal) && catVal >= 0 && catVal <= 50) {
+                  adminRatePct = Math.round(catVal);
+                } else if (Number.isFinite(baseVal) && baseVal >= 0 && baseVal <= 50) {
+                  adminRatePct = Math.round(baseVal);
+                }
+              }
+            } catch {
+              // Fallback to apartment.commission_rate_pct
+            }
+
+            const ratePct = Math.max(
+              0,
+              Math.min(50, Math.round(adminRatePct ?? (Number(apt.commission_rate_pct) || 10)))
+            );
+            // Double-Sided Commission: tenantFee (R%) + landlordFee (R%) = 2 * R%
+            const tenantFee = Math.round(unitPrice * (ratePct / 100));
+            const landlordFee = Math.round(unitPrice * (ratePct / 100));
+            const serverExpectedEgp = tenantFee + landlordFee;
 
             if (serverExpectedEgp > 0 && amountEgp < serverExpectedEgp - 2) {
               return sendJson(res, 400, {

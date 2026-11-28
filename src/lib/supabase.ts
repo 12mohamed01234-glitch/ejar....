@@ -437,6 +437,9 @@ export async function getSupabaseProfile(userId: string): Promise<UserAccountDat
     }
     if (!data) return null;
 
+    const resolvedKycStatus = (data.kyc_status as UserAccountData['kycStatus']) ||
+      (data.is_landlord_verified || data.is_tenant_verified ? 'verified' : 'unverified');
+
     const userData: UserAccountData = {
       uid: data.id,
       displayName: data.display_name || data.email?.split('@')[0] || 'مستخدم',
@@ -446,6 +449,15 @@ export async function getSupabaseProfile(userId: string): Promise<UserAccountDat
       photoUrl: data.photo_url || undefined,
       isLandlordVerified: Boolean(data.is_landlord_verified),
       isTenantVerified: Boolean(data.is_tenant_verified),
+      kycStatus: resolvedKycStatus,
+      kycReviewNote: data.kyc_review_note ? String(data.kyc_review_note) : undefined,
+      nationalIdNumber: data.national_id_number ? String(data.national_id_number) : undefined,
+      nationalIdFrontUrl: data.national_id_front_url ? String(data.national_id_front_url) : undefined,
+      nationalIdBackUrl: data.national_id_back_url ? String(data.national_id_back_url) : undefined,
+      ownershipDocUrl: data.ownership_doc_url ? String(data.ownership_doc_url) : undefined,
+      selfiePhotoUrl: data.selfie_photo_url ? String(data.selfie_photo_url) : undefined,
+      facialLivenessVerified: Boolean(data.facial_liveness_verified),
+      facialMatchScore: typeof data.facial_match_score === 'number' ? data.facial_match_score : Number(data.facial_match_score) || 0,
       isAdmin: Boolean(data.is_admin),
       createdAtMs: new Date(data.created_at).getTime(),
     };
@@ -480,6 +492,20 @@ export async function getSupabaseProfileByEmail(email: string): Promise<UserAcco
       photoUrl: data.photo_url || undefined,
       isLandlordVerified: Boolean(data.is_landlord_verified),
       isTenantVerified: Boolean(data.is_tenant_verified),
+      kycStatus:
+        (data.kyc_status as UserAccountData['kycStatus']) ||
+        (data.is_landlord_verified || data.is_tenant_verified ? 'verified' : 'unverified'),
+      kycReviewNote: data.kyc_review_note ? String(data.kyc_review_note) : undefined,
+      nationalIdNumber: data.national_id_number ? String(data.national_id_number) : undefined,
+      nationalIdFrontUrl: data.national_id_front_url ? String(data.national_id_front_url) : undefined,
+      nationalIdBackUrl: data.national_id_back_url ? String(data.national_id_back_url) : undefined,
+      ownershipDocUrl: data.ownership_doc_url ? String(data.ownership_doc_url) : undefined,
+      selfiePhotoUrl: data.selfie_photo_url ? String(data.selfie_photo_url) : undefined,
+      facialLivenessVerified: Boolean(data.facial_liveness_verified),
+      facialMatchScore:
+        typeof data.facial_match_score === 'number'
+          ? data.facial_match_score
+          : Number(data.facial_match_score) || 0,
       isAdmin: Boolean(data.is_admin),
       createdAtMs: new Date(data.created_at).getTime(),
     };
@@ -516,29 +542,169 @@ export async function updateSupabaseKycStatus(
     nationalIdFrontUrl?: string;
     nationalIdBackUrl?: string;
     ownershipDocUrl?: string;
+    selfiePhotoUrl?: string;
+    kycStatus?: 'unverified' | 'pending_review' | 'verified' | 'rejected';
+    kycReviewNote?: string;
+    kycOcrSummary?: Record<string, unknown>;
     facialLivenessVerified?: boolean;
     facialMatchScore?: number;
   }
 ): Promise<void> {
   try {
-    const payload: Record<string, unknown> = {
+    const basePayload: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
     };
-    if (typeof kyc.isLandlordVerified === 'boolean') payload.is_landlord_verified = kyc.isLandlordVerified;
-    if (typeof kyc.isTenantVerified === 'boolean') payload.is_tenant_verified = kyc.isTenantVerified;
-    if (kyc.nationalIdNumber) payload.national_id_number = kyc.nationalIdNumber;
-    if (kyc.nationalIdFrontUrl) payload.national_id_front_url = kyc.nationalIdFrontUrl;
-    if (kyc.nationalIdBackUrl) payload.national_id_back_url = kyc.nationalIdBackUrl;
-    if (kyc.ownershipDocUrl) payload.ownership_doc_url = kyc.ownershipDocUrl;
-    if (typeof kyc.facialLivenessVerified === 'boolean') payload.facial_liveness_verified = kyc.facialLivenessVerified;
-    if (typeof kyc.facialMatchScore === 'number') payload.facial_match_score = kyc.facialMatchScore;
+    if (typeof kyc.isLandlordVerified === 'boolean') basePayload.is_landlord_verified = kyc.isLandlordVerified;
+    if (typeof kyc.isTenantVerified === 'boolean') basePayload.is_tenant_verified = kyc.isTenantVerified;
+    if (kyc.nationalIdNumber) basePayload.national_id_number = kyc.nationalIdNumber;
+    if (kyc.nationalIdFrontUrl) basePayload.national_id_front_url = kyc.nationalIdFrontUrl;
+    if (kyc.nationalIdBackUrl) basePayload.national_id_back_url = kyc.nationalIdBackUrl;
+    if (kyc.ownershipDocUrl) basePayload.ownership_doc_url = kyc.ownershipDocUrl;
+    if (typeof kyc.facialLivenessVerified === 'boolean') basePayload.facial_liveness_verified = kyc.facialLivenessVerified;
+    if (typeof kyc.facialMatchScore === 'number') basePayload.facial_match_score = kyc.facialMatchScore;
 
-    const { error } = await supabase.from('profiles').update(payload).eq('id', userId);
+    const extendedPayload: Record<string, unknown> = { ...basePayload };
+    if (kyc.selfiePhotoUrl) extendedPayload.selfie_photo_url = kyc.selfiePhotoUrl;
+    if (kyc.kycStatus) extendedPayload.kyc_status = kyc.kycStatus;
+    if (typeof kyc.kycReviewNote === 'string') extendedPayload.kyc_review_note = kyc.kycReviewNote;
+    if (kyc.kycOcrSummary) extendedPayload.kyc_ocr_summary = kyc.kycOcrSummary;
+
+    const { error } = await supabase.from('profiles').update(extendedPayload).eq('id', userId);
+    if (error && (error.message.includes('column') || error.code === '42703')) {
+      // Fallback if optional KYC columns were not yet added via schema.sql
+      const { error: fallbackErr } = await supabase.from('profiles').update(basePayload).eq('id', userId);
+      assertNoError(fallbackErr, 'تحديث توثيق الهوية');
+      return;
+    }
     assertNoError(error, 'تحديث توثيق الهوية');
   } catch (err) {
     if (err instanceof Error) throw err;
     throw new Error('تحديث توثيق الهوية فشل');
   }
+}
+
+export interface AdminKycProfileRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  role: 'landlord' | 'tenant';
+  kycStatus: 'unverified' | 'pending_review' | 'verified' | 'rejected';
+  kycReviewNote?: string;
+  nationalIdNumber?: string;
+  nationalIdFrontUrl?: string;
+  nationalIdBackUrl?: string;
+  ownershipDocUrl?: string;
+  selfiePhotoUrl?: string;
+  facialLivenessVerified: boolean;
+  facialMatchScore: number;
+  kycOcrSummary?: {
+    extractedName?: string;
+    extractedNationalId?: string;
+    nameMatched?: boolean;
+    ocrAvailable?: boolean;
+    reasonAr?: string;
+  };
+  updatedAtMs: number;
+}
+
+export async function fetchSupabaseKycReviewQueue(): Promise<AdminKycProfileRecord[]> {
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .neq('id', '__platform_settings__')
+      .order('updated_at', { ascending: false })
+      .limit(200);
+
+    if (error || !Array.isArray(data)) return [];
+
+    const mapped = await Promise.all(
+      data
+        .filter((row: Record<string, unknown>) => {
+          const hasDocs = Boolean(
+            row.national_id_number ||
+              row.national_id_front_url ||
+              row.national_id_back_url ||
+              row.selfie_photo_url ||
+              (row.kyc_status && row.kyc_status !== 'unverified') ||
+              row.is_landlord_verified ||
+              row.is_tenant_verified
+          );
+          return hasDocs;
+        })
+        .map(async (row: Record<string, unknown>) => {
+          const rawFront = row.national_id_front_url ? String(row.national_id_front_url) : undefined;
+          const rawBack = row.national_id_back_url ? String(row.national_id_back_url) : undefined;
+          const rawSelfie = row.selfie_photo_url ? String(row.selfie_photo_url) : undefined;
+
+          const resolveUrl = async (val?: string) => {
+            if (!val) return undefined;
+            if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:')) {
+              return val;
+            }
+            return (await getPrivateKycSignedUrl(val)) || val;
+          };
+
+          const [frontSigned, backSigned, selfieSigned] = await Promise.all([
+            resolveUrl(rawFront),
+            resolveUrl(rawBack),
+            resolveUrl(rawSelfie),
+          ]);
+
+          const explicitStatus = row.kyc_status ? String(row.kyc_status) : '';
+          const derivedStatus: AdminKycProfileRecord['kycStatus'] =
+            explicitStatus === 'pending_review' ||
+            explicitStatus === 'verified' ||
+            explicitStatus === 'rejected'
+              ? (explicitStatus as AdminKycProfileRecord['kycStatus'])
+              : row.is_landlord_verified || row.is_tenant_verified
+                ? 'verified'
+                : 'pending_review';
+
+          return {
+            uid: String(row.id || ''),
+            displayName: String(row.display_name || ''),
+            email: String(row.email || ''),
+            phone: String(row.phone || ''),
+            role: row.role === 'landlord' ? 'landlord' : 'tenant',
+            kycStatus: derivedStatus,
+            kycReviewNote: row.kyc_review_note ? String(row.kyc_review_note) : undefined,
+            nationalIdNumber: row.national_id_number ? String(row.national_id_number) : undefined,
+            nationalIdFrontUrl: frontSigned,
+            nationalIdBackUrl: backSigned,
+            ownershipDocUrl: row.ownership_doc_url ? String(row.ownership_doc_url) : undefined,
+            selfiePhotoUrl: selfieSigned,
+            facialLivenessVerified: Boolean(row.facial_liveness_verified),
+            facialMatchScore: Number(row.facial_match_score) || 0,
+            kycOcrSummary:
+              row.kyc_ocr_summary && typeof row.kyc_ocr_summary === 'object'
+                ? (row.kyc_ocr_summary as AdminKycProfileRecord['kycOcrSummary'])
+                : undefined,
+            updatedAtMs: row.updated_at ? new Date(String(row.updated_at)).getTime() : Date.now(),
+          } satisfies AdminKycProfileRecord;
+        })
+    );
+
+    return mapped;
+  } catch (err) {
+    console.warn('[fetchSupabaseKycReviewQueue]:', err);
+    return [];
+  }
+}
+
+export async function adminReviewSupabaseKycProfile(
+  userId: string,
+  decision: 'verified' | 'rejected',
+  reviewNote: string
+): Promise<void> {
+  const isApproved = decision === 'verified';
+  await updateSupabaseKycStatus(userId, {
+    kycStatus: decision,
+    kycReviewNote: reviewNote,
+    isLandlordVerified: isApproved,
+    isTenantVerified: isApproved,
+  });
 }
 
 // ==============================================================================

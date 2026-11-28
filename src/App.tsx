@@ -524,8 +524,65 @@ export function App() {
             photoUrl: customPhoto || defaultPhoto,
             isLandlordVerified: dbProfile?.isLandlordVerified ?? localUser?.isLandlordVerified ?? false,
             isTenantVerified: dbProfile?.isTenantVerified ?? localUser?.isTenantVerified ?? false,
+            kycStatus: dbProfile?.kycStatus ?? localUser?.kycStatus,
+            kycReviewNote: dbProfile?.kycReviewNote ?? localUser?.kycReviewNote,
+            nationalIdNumber: dbProfile?.nationalIdNumber ?? localUser?.nationalIdNumber,
+            nationalIdFrontUrl: dbProfile?.nationalIdFrontUrl ?? localUser?.nationalIdFrontUrl,
+            nationalIdBackUrl: dbProfile?.nationalIdBackUrl ?? localUser?.nationalIdBackUrl,
+            ownershipDocUrl: dbProfile?.ownershipDocUrl ?? localUser?.ownershipDocUrl,
+            selfiePhotoUrl: dbProfile?.selfiePhotoUrl ?? localUser?.selfiePhotoUrl,
+            facialLivenessVerified: dbProfile?.facialLivenessVerified ?? localUser?.facialLivenessVerified,
+            facialMatchScore: dbProfile?.facialMatchScore ?? localUser?.facialMatchScore,
             createdAtMs: dbProfile?.createdAtMs || localUser?.createdAtMs || Date.now(),
           };
+
+          if (
+            dbProfile &&
+            (dbProfile.kycStatus && dbProfile.kycStatus !== 'unverified' ||
+              dbProfile.nationalIdNumber ||
+              dbProfile.nationalIdFrontUrl)
+          ) {
+            const derivedStatus: LandlordVerificationRecord['status'] =
+              dbProfile.kycStatus === 'verified'
+                ? 'verified'
+                : dbProfile.kycStatus === 'rejected'
+                  ? 'rejected'
+                  : dbProfile.kycStatus === 'pending_review'
+                    ? 'pending_review'
+                    : dbProfile.isLandlordVerified
+                      ? 'verified'
+                      : 'pending_review';
+            setMyLandlordVerification((prev) => ({
+              uid: restored.uid,
+              fullName: restored.displayName,
+              nationalIdNumber: dbProfile.nationalIdNumber || prev?.nationalIdNumber || '',
+              ownerPhone: restored.phone || prev?.ownerPhone || '',
+              governorate: prev?.governorate || 'القاهرة',
+              district: prev?.district || '',
+              status: derivedStatus,
+              nationalIdFrontUrl: dbProfile.nationalIdFrontUrl || prev?.nationalIdFrontUrl,
+              nationalIdBackUrl: dbProfile.nationalIdBackUrl || prev?.nationalIdBackUrl,
+              ownershipDocUrl: dbProfile.ownershipDocUrl || prev?.ownershipDocUrl,
+              ownershipDocType: prev?.ownershipDocType || 'title_deed',
+              selfiePhotoUrl: dbProfile.selfiePhotoUrl || prev?.selfiePhotoUrl,
+              facialMatchScore: dbProfile.facialMatchScore || prev?.facialMatchScore || 0,
+              submittedAtMs: prev?.submittedAtMs || Date.now(),
+              verifiedAtMs: derivedStatus === 'verified' ? prev?.verifiedAtMs || Date.now() : undefined,
+              rejectionReason: dbProfile.kycReviewNote || prev?.rejectionReason,
+              badgeLabelAr:
+                derivedStatus === 'verified'
+                  ? 'مالك موثق بالهوية والملكية والتحقق البيومتري'
+                  : derivedStatus === 'rejected'
+                    ? 'طلب التوثيق مرفوض — يرجى المراجعة'
+                    : 'طلب التوثيق قيد المراجعة الإدارية',
+              badgeLabelEn:
+                derivedStatus === 'verified'
+                  ? 'Biometrically & Deed Verified Landlord'
+                  : derivedStatus === 'rejected'
+                    ? 'Verification Rejected'
+                    : 'Verification Pending Review',
+            }));
+          }
 
           if (!dbProfile && !restored.phone) {
             setPendingGoogleProfile(restored);
@@ -599,6 +656,15 @@ export function App() {
           photoUrl: customPhoto || defaultPhoto,
           isLandlordVerified: dbProfile?.isLandlordVerified ?? localUser?.isLandlordVerified ?? false,
           isTenantVerified: dbProfile?.isTenantVerified ?? localUser?.isTenantVerified ?? false,
+          kycStatus: dbProfile?.kycStatus ?? localUser?.kycStatus,
+          kycReviewNote: dbProfile?.kycReviewNote ?? localUser?.kycReviewNote,
+          nationalIdNumber: dbProfile?.nationalIdNumber ?? localUser?.nationalIdNumber,
+          nationalIdFrontUrl: dbProfile?.nationalIdFrontUrl ?? localUser?.nationalIdFrontUrl,
+          nationalIdBackUrl: dbProfile?.nationalIdBackUrl ?? localUser?.nationalIdBackUrl,
+          ownershipDocUrl: dbProfile?.ownershipDocUrl ?? localUser?.ownershipDocUrl,
+          selfiePhotoUrl: dbProfile?.selfiePhotoUrl ?? localUser?.selfiePhotoUrl,
+          facialLivenessVerified: dbProfile?.facialLivenessVerified ?? localUser?.facialLivenessVerified,
+          facialMatchScore: dbProfile?.facialMatchScore ?? localUser?.facialMatchScore,
           createdAtMs: dbProfile?.createdAtMs || localUser?.createdAtMs || Date.now(),
         };
 
@@ -728,7 +794,7 @@ export function App() {
       isLandlordVerified: userAccountData?.isLandlordVerified,
       isTenantVerified: userAccountData?.isTenantVerified,
       landlordVerification: myLandlordVerification,
-      kycStatus: myKycData?.status,
+      kycStatus: userAccountData?.kycStatus || myLandlordVerification?.status || myKycData?.status || null,
       hasKycIdAndLiveness: kycHasIdAndLiveness,
       tenantVerificationStatus: myTenantVerification?.verificationStatus,
     });
@@ -967,16 +1033,41 @@ export function App() {
   const handleCompleteLandlordKyc = useCallback(
     async (record: LandlordVerificationRecord) => {
       setMyLandlordVerification(record);
+      const isApproved = record.status === 'verified';
       const activeUid = userAccountData?.uid || currentUser?.uid;
+      if (userAccountData) {
+        const nextUser: UserAccountData = {
+          ...userAccountData,
+          isLandlordVerified: isApproved,
+          isTenantVerified: isApproved ? true : userAccountData.isTenantVerified,
+          kycStatus: record.status,
+          kycReviewNote: record.rejectionReason,
+          nationalIdNumber: record.nationalIdNumber,
+          nationalIdFrontUrl: record.nationalIdFrontUrl,
+          nationalIdBackUrl: record.nationalIdBackUrl,
+          ownershipDocUrl: record.ownershipDocUrl,
+          selfiePhotoUrl: record.selfiePhotoUrl,
+          facialLivenessVerified: Boolean(record.selfiePhotoUrl),
+          facialMatchScore: record.facialMatchScore,
+        };
+        setUserAccountData(nextUser);
+        try {
+          localStorage.setItem('ejar_custom_user', JSON.stringify(nextUser));
+        } catch {}
+      }
       if (activeUid) {
         try {
           await updateSupabaseKycStatus(activeUid, {
-            isLandlordVerified: true,
+            isLandlordVerified: isApproved,
+            isTenantVerified: isApproved,
+            kycStatus: record.status,
+            kycReviewNote: record.rejectionReason || '',
             nationalIdNumber: record.nationalIdNumber,
             nationalIdFrontUrl: record.nationalIdFrontUrl,
             nationalIdBackUrl: record.nationalIdBackUrl,
             ownershipDocUrl: record.ownershipDocUrl,
-            facialLivenessVerified: true,
+            selfiePhotoUrl: record.selfiePhotoUrl,
+            facialLivenessVerified: Boolean(record.selfiePhotoUrl),
             facialMatchScore: record.facialMatchScore,
           });
         } catch (sbErr) {
@@ -993,9 +1084,13 @@ export function App() {
           logFirestoreDiagnostic(err, OperationType.WRITE, `landlordVerifications/${currentUser.uid}`);
         }
       }
-      showToast('تهانينا! تم اعتماد توثيق هويتك وسند الملكية ومنح الشارة الموثقة');
+      showToast(
+        isApproved
+          ? 'تهانينا! تم اعتماد توثيق هويتك وسند الملكية ومنح الشارة الموثقة ✓'
+          : 'تم استلام طلب التوثيق الخاص بك وهو الآن قيد المراجعة الإدارية (pending_review).'
+      );
     },
-    [currentUser, userAccountData?.uid, sessionTokenReady, showToast]
+    [currentUser, userAccountData, sessionTokenReady, showToast]
   );
 
   const handleTriggerAccountBan = useCallback(
@@ -3488,6 +3583,31 @@ export function App() {
                 allChatThreads={allAdminChatThreads}
                 onRequestSignIn={handleSignIn}
                 onSwitchAccount={handleSwitchAccount}
+                onKycDecisionApplied={(targetUid, decision, note) => {
+                  if (userAccountData && userAccountData.uid === targetUid) {
+                    const nextUser: UserAccountData = {
+                      ...userAccountData,
+                      isLandlordVerified: decision === 'verified',
+                      isTenantVerified: decision === 'verified',
+                      kycStatus: decision,
+                      kycReviewNote: note,
+                    };
+                    setUserAccountData(nextUser);
+                    try {
+                      localStorage.setItem('ejar_custom_user', JSON.stringify(nextUser));
+                    } catch {}
+                  }
+                  setMyLandlordVerification((prev) =>
+                    prev && prev.uid === targetUid
+                      ? {
+                          ...prev,
+                          status: decision,
+                          rejectionReason: decision === 'rejected' ? note : undefined,
+                          verifiedAtMs: decision === 'verified' ? Date.now() : undefined,
+                        }
+                      : prev
+                  );
+                }}
               />
             )}
 
@@ -4013,6 +4133,7 @@ export function App() {
             isOpen={isLandlordKycModalOpen}
             currentUserUid={currentUser?.uid || userAccountData?.uid || null}
             currentUserDisplayName={userAccountData?.displayName || currentUser?.displayName || null}
+            currentUserEmail={userAccountData?.email || currentUser?.email || null}
             existingVerification={myLandlordVerification}
             onClose={() => setIsLandlordKycModalOpen(false)}
             onCompleteVerification={handleCompleteLandlordKyc}

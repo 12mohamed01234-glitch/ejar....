@@ -55,6 +55,15 @@ export interface UserAccountData {
   photoUrl?: string;
   isLandlordVerified: boolean;
   isTenantVerified: boolean;
+  kycStatus?: 'unverified' | 'pending_review' | 'verified' | 'rejected';
+  kycReviewNote?: string;
+  nationalIdNumber?: string;
+  nationalIdFrontUrl?: string;
+  nationalIdBackUrl?: string;
+  ownershipDocUrl?: string;
+  selfiePhotoUrl?: string;
+  facialLivenessVerified?: boolean;
+  facialMatchScore?: number;
   isAdmin?: boolean;
   createdAtMs: number;
 }

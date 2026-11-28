@@ -924,13 +924,19 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
                 {t('خطوة إلزامية قبل عرض أي وحدة', 'Mandatory Step Before Listing')}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
-                {t('يجب إتمام توثيق الهوية والكاميرا الحية أولاً', 'Complete Identity & Live Camera Verification First')}
+                {landlordVerification?.status === 'pending_review'
+                  ? t('طلب توثيقك قيد المراجعة الإدارية حالياً', 'Your Verification Request Is Pending Review')
+                  : landlordVerification?.status === 'rejected'
+                    ? t('تم رفض طلب التوثيق — يرجى التعديل وإعادة الإرسال', 'Verification Rejected — Please Update & Resubmit')
+                    : t('يجب إتمام توثيق الهوية والكاميرا الحية أولاً', 'Complete Identity & Live Camera Verification First')}
               </h2>
               <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                {t(
-                  'حفاظاً على أمان المستأجرين ومصداقية الإعلانات، لا يُسمح بعرض أو نشر أي وحدة عقارية إلا بعد استكمال بياناتك ورفع البطاقة وإتمام التصوير الحي ومطابقة الوجه.',
-                  'To protect tenants and listing integrity, units can only be listed after completing your ID upload, multi-angle live camera liveness, and face match.'
-                )}
+                {landlordVerification?.rejectionReason
+                  ? landlordVerification.rejectionReason
+                  : t(
+                      'حفاظاً على أمان المستأجرين ومصداقية الإعلانات، لا يُسمح بعرض أو نشر أي وحدة عقارية إلا بعد استكمال بياناتك ورفع البطاقة وإتمام التصوير الحي ومطابقة الوجه واعتماد الحالة.',
+                      'To protect tenants and listing integrity, units can only be listed after completing your ID upload, multi-angle live camera liveness, face match, and verification approval.'
+                    )}
               </p>
             </div>
           </div>
@@ -1027,13 +1033,19 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
                 {t('خطوة إلزامية قبل عرض أي وحدة', 'Mandatory Step Before Listing')}
               </span>
               <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
-                {t('يجب إتمام توثيق الهوية والكاميرا الحية أولاً', 'Complete Identity & Live Camera Verification First')}
+                {landlordVerification?.status === 'pending_review'
+                  ? t('طلب توثيقك قيد المراجعة الإدارية حالياً', 'Your Verification Request Is Pending Review')
+                  : landlordVerification?.status === 'rejected'
+                    ? t('تم رفض طلب التوثيق — يرجى التعديل وإعادة الإرسال', 'Verification Rejected — Please Update & Resubmit')
+                    : t('يجب إتمام توثيق الهوية والكاميرا الحية أولاً', 'Complete Identity & Live Camera Verification First')}
               </h2>
               <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                {t(
-                  'حفاظاً على أمان المستأجرين ومصداقية الإعلانات، لا يُسمح بعرض أو نشر أي وحدة عقارية إلا بعد استكمال بياناتك ورفع البطاقة وإتمام التصوير الحي ومطابقة الوجه.',
-                  'To protect tenants and listing integrity, units can only be listed after completing your ID upload, multi-angle live camera liveness, and face match.'
-                )}
+                {landlordVerification?.rejectionReason
+                  ? landlordVerification.rejectionReason
+                  : t(
+                      'حفاظاً على أمان المستأجرين ومصداقية الإعلانات، لا يُسمح بعرض أو نشر أي وحدة عقارية إلا بعد استكمال بياناتك ورفع البطاقة وإتمام التصوير الحي ومطابقة الوجه واعتماد الحالة.',
+                      'To protect tenants and listing integrity, units can only be listed after completing your ID upload, multi-angle live camera liveness, face match, and verification approval.'
+                    )}
               </p>
             </div>
           </div>

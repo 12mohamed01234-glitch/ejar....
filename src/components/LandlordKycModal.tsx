@@ -20,25 +20,41 @@ import {
   VALIDATION_LIMITS,
   normalizeNumericInput,
   normalizeArabicDigits,
+  hasCompleteBasicProfile,
 } from '../lib/validation';
+import {
+  analyzeKycWithServerOcr,
+  inspectIdCardImageQuality,
+  inspectSelfieDataUrlQuality,
+  KycOcrAnalysisResponse,
+  validateEgyptianNationalIdStrict,
+} from '../lib/kycVerification';
 import { useI18n } from '../lib/i18n';
-import { uploadSupabaseDataUrl, uploadSupabaseFile } from '../lib/supabase';
+import { updateSupabaseKycStatus, uploadSupabaseDataUrl, uploadSupabaseFile } from '../lib/supabase';
 
 interface LandlordKycModalProps {
   isOpen: boolean;
   currentUserUid: string | null;
   currentUserDisplayName?: string | null;
+  currentUserEmail?: string | null;
   existingVerification?: LandlordVerificationRecord | null;
   onClose: () => void;
   onCompleteVerification: (record: LandlordVerificationRecord) => Promise<void>;
 }
 
-type StepType = 'personal_info' | 'id_cards' | 'deed_docs' | 'facial_liveness' | 'approved_badge';
+type StepType =
+  | 'personal_info'
+  | 'id_cards'
+  | 'deed_docs'
+  | 'facial_liveness'
+  | 'pending_review_notice'
+  | 'approved_badge';
 
 export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
   isOpen,
   currentUserUid,
   currentUserDisplayName,
+  currentUserEmail,
   existingVerification,
   onClose,
   onCompleteVerification,
@@ -46,7 +62,11 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
   const { lang, t, formatNumber } = useI18n();
 
   const [currentStep, setCurrentStep] = useState<StepType>(
-    existingVerification?.status === 'verified' ? 'approved_badge' : 'personal_info'
+    existingVerification?.status === 'verified'
+      ? 'approved_badge'
+      : existingVerification?.status === 'pending_review'
+        ? 'pending_review_notice'
+        : 'personal_info'
   );
 
   // Form Fields (never pre-fill fake national ID or phone for unverified landlords)
@@ -82,9 +102,18 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
   );
   const [isUploadingDoc, setIsUploadingDoc] = useState<boolean>(false);
   const [docUploadError, setDocUploadError] = useState<string | null>(null);
+  const [frontIdError, setFrontIdError] = useState<string | null>(null);
+  const [backIdError, setBackIdError] = useState<string | null>(null);
+  const [idFrontPreviewDataUrl, setIdFrontPreviewDataUrl] = useState<string | undefined>(undefined);
+  const [usedLiveCameraCapture, setUsedLiveCameraCapture] = useState<boolean>(false);
+  const [ocrAnalysisResult, setOcrAnalysisResult] = useState<KycOcrAnalysisResponse | null>(null);
+  const [submissionReviewReason, setSubmissionReviewReason] = useState<string>(
+    existingVerification?.rejectionReason || ''
+  );
   const frontIdInputRef = useRef<HTMLInputElement | null>(null);
   const backIdInputRef = useRef<HTMLInputElement | null>(null);
   const deedInputRef = useRef<HTMLInputElement | null>(null);
+  const selfieUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   // Camera Facial Liveness
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -161,6 +190,17 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
   }, [currentStep]);
 
   const handleStartLivenessRoutine = () => {
+    setCameraError(null);
+    if (!videoRef.current || !canvasRef.current || !isCameraActive) {
+      setCameraError(
+        t(
+          'الكاميرا الحية غير متصلة حالياً. يرجى السماح بصلاحية الكاميرا في المتصفح أو رفع صورة سيلفي واضحة أدناه (تُحال للمراجعة اليدوية).',
+          'Live camera is not active. Allow camera access or upload a real selfie below (queued for manual review).'
+        )
+      );
+      return;
+    }
+
     setIsScanningMatch(true);
     setLivenessStage('center');
 
@@ -168,11 +208,10 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
       setLivenessStage('right');
       setTimeout(() => {
         setLivenessStage('left');
-        setTimeout(() => {
+        setTimeout(async () => {
           setLivenessStage('matched');
-          setIsScanningMatch(false);
-          setFacialMatchScore(99.4);
 
+          let snapshotDataUrl: string | null = null;
           if (videoRef.current && canvasRef.current) {
             const video = videoRef.current;
             const canvas = canvasRef.current;
@@ -181,17 +220,68 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
             const ctx = canvas.getContext('2d');
             if (ctx) {
               ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-              setCapturedSelfie(canvas.toDataURL('image/jpeg', 0.9));
+              snapshotDataUrl = canvas.toDataURL('image/jpeg', 0.88);
             }
-          } else {
-            setCapturedSelfie(
-              'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="300" height="240" viewBox="0 0 300 240"%3E%3Crect width="300" height="240" rx="16" fill="%231e1b4b"/%3E%3Ccircle cx="150" cy="100" r="50" fill="%23a855f7"/%3E%3Cpath d="M70 210c0-44 36-80 80-80s80 36 80 80" fill="%236366f1"/%3E%3Ccircle cx="150" cy="95" r="38" fill="%23fde047"/%3E%3Cpath d="M140 100a10 10 0 0 0 20 0" stroke="%230f172a" stroke-width="3" fill="none" stroke-linecap="round"/%3E%3Ccircle cx="138" cy="85" r="4" fill="%230f172a"/%3E%3Ccircle cx="162" cy="85" r="4" fill="%230f172a"/%3E%3Crect x="60" y="215" width="180" height="18" rx="6" fill="%2310b981"/%3E%3Ctext x="150" y="228" fill="%23ffffff" font-family="sans-serif" font-weight="bold" font-size="10" text-anchor="middle"%3Eتم التحقق البيومتري بنجاح (Liveness Confirmed)%3C/text%3E%3C/svg%3E'
-            );
           }
+
+          if (!snapshotDataUrl) {
+            setIsScanningMatch(false);
+            setLivenessStage('idle');
+            setCameraError(
+              t('تعذر التقاط إطار حقيقي من الكاميرا. يرجى المحاولة مرة أخرى.', 'Could not capture real frame from camera.')
+            );
+            return;
+          }
+
+          const selfieQuality = await inspectSelfieDataUrlQuality(snapshotDataUrl);
+          if (!selfieQuality.ok) {
+            setIsScanningMatch(false);
+            setLivenessStage('idle');
+            setCameraError(selfieQuality.errorAr || t('صورة الكاميرا غير واضحة أو معتمة.', 'Captured camera photo is unclear or dark.'));
+            return;
+          }
+
+          setCapturedSelfie(snapshotDataUrl);
+          setUsedLiveCameraCapture(true);
           stopCamera();
-        }, 1200);
-      }, 1200);
-    }, 1200);
+
+          const analysis = await analyzeKycWithServerOcr({
+            idFrontDataUrl: idFrontPreviewDataUrl,
+            selfieDataUrl: snapshotDataUrl,
+            inputName: fullName.trim(),
+            nationalIdNumber: nationalIdNumber.trim(),
+            usedLiveCamera: true,
+          });
+          setOcrAnalysisResult(analysis);
+          setFacialMatchScore(analysis.faceMatchScore || 78);
+          setIsScanningMatch(false);
+        }, 1000);
+      }, 1000);
+    }, 1000);
+  };
+
+  const handleFallbackSelfieUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCameraError(null);
+    const quality = await inspectIdCardImageQuality(file);
+    if (!quality.ok || !quality.previewDataUrl) {
+      setCameraError(quality.errorAr || t('صورة السيلفي المرفوعة غير صالحة أو غير واضحة.', 'Uploaded selfie is invalid or unclear.'));
+      if (e.target) e.target.value = '';
+      return;
+    }
+    setCapturedSelfie(quality.previewDataUrl);
+    setUsedLiveCameraCapture(false);
+    const analysis = await analyzeKycWithServerOcr({
+      idFrontDataUrl: idFrontPreviewDataUrl,
+      selfieDataUrl: quality.previewDataUrl,
+      inputName: fullName.trim(),
+      nationalIdNumber: nationalIdNumber.trim(),
+      usedLiveCamera: false,
+    });
+    setOcrAnalysisResult(analysis);
+    setFacialMatchScore(analysis.faceMatchScore || 65);
+    if (e.target) e.target.value = '';
   };
 
   const handleCaptureSnapshot = () => {
@@ -201,17 +291,39 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
   const handleRetakeSelfie = () => {
     setCapturedSelfie(null);
     setFacialMatchScore(0);
+    setOcrAnalysisResult(null);
+    setUsedLiveCameraCapture(false);
     setLivenessStage('idle');
     void startCamera();
   };
 
-  // Real Supabase Storage Upload Handlers (bucket: kyc-documents)
+  // Real Supabase Storage Upload Handlers (bucket: kyc-documents) with strict pixel quality validation
   const uploadLandlordDocFile = async (
     file: File,
     docKey: 'id_front' | 'id_back' | 'deed',
     onSuccessUrl: (url: string) => void
   ) => {
     setDocUploadError(null);
+    if (docKey === 'id_front') setFrontIdError(null);
+    if (docKey === 'id_back') setBackIdError(null);
+
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (docKey === 'id_front' || docKey === 'id_back' || !isPdf) {
+      const quality = await inspectIdCardImageQuality(file);
+      if (!quality.ok) {
+        const errMsg =
+          (lang === 'ar' ? quality.errorAr : quality.errorEn) ||
+          t('الصورة غير صالحة أو غير واضحة.', 'Image is invalid or unclear.');
+        if (docKey === 'id_front') setFrontIdError(errMsg);
+        else if (docKey === 'id_back') setBackIdError(errMsg);
+        else setDocUploadError(errMsg);
+        return;
+      }
+      if (docKey === 'id_front' && quality.previewDataUrl) {
+        setIdFrontPreviewDataUrl(quality.previewDataUrl);
+      }
+    }
+
     setIsUploadingDoc(true);
     try {
       const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
@@ -221,11 +333,13 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
       onSuccessUrl(publicUrl);
     } catch (err) {
       console.error(`[LandlordKycModal] Document upload failed (${docKey}):`, err);
-      setDocUploadError(
+      const msg =
         err instanceof Error
           ? err.message
-          : t('فشل رفع المستند إلى التخزين السحابي.', 'Failed to upload document to cloud storage.')
-      );
+          : t('فشل رفع المستند إلى التخزين السحابي.', 'Failed to upload document to cloud storage.');
+      if (docKey === 'id_front') setFrontIdError(msg);
+      else if (docKey === 'id_back') setBackIdError(msg);
+      else setDocUploadError(msg);
     } finally {
       setIsUploadingDoc(false);
     }
@@ -256,6 +370,19 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
     setIsSubmitting(true);
     setDocUploadError(null);
     try {
+      const idCheck = validateEgyptianNationalIdStrict(nationalIdNumber);
+      if (!idCheck.valid) {
+        setDocUploadError(idCheck.errorAr || t('الرقم القومي المصري غير صالح.', 'Invalid Egyptian National ID.'));
+        setIsSubmitting(false);
+        return;
+      }
+
+      if (!capturedSelfie || capturedSelfie.startsWith('data:image/svg+xml')) {
+        setDocUploadError(t('يرجى التقاط صورة كاميرا حقيقية أو رفع سيلفي واضح أولاً.', 'Please capture a real selfie first.'));
+        setIsSubmitting(false);
+        return;
+      }
+
       let uploadedSelfieUrl = capturedSelfie || undefined;
       if (capturedSelfie && capturedSelfie.startsWith('data:')) {
         const cleanUid = (currentUserUid || nationalIdNumber || 'landlord').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -267,28 +394,96 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
         uploadedSelfieUrl = publicUrl;
       }
 
+      const analysis =
+        ocrAnalysisResult ||
+        (await analyzeKycWithServerOcr({
+          idFrontDataUrl: idFrontPreviewDataUrl,
+          selfieDataUrl: capturedSelfie,
+          inputName: fullName.trim(),
+          nationalIdNumber: idCheck.normalized,
+          usedLiveCamera: usedLiveCameraCapture,
+        }));
+
+      const basicProfileComplete = hasCompleteBasicProfile({
+        displayName: fullName.trim(),
+        email: currentUserEmail || 'user@ejar.local',
+        phone: ownerPhone.trim(),
+      });
+      const emailPresent = Boolean(currentUserEmail && currentUserEmail.includes('@'));
+
+      const canAutoVerify = Boolean(
+        basicProfileComplete &&
+          emailPresent &&
+          idCheck.valid &&
+          nationalIdFront &&
+          nationalIdBack &&
+          usedLiveCameraCapture &&
+          analysis.autoApproved &&
+          (analysis.faceMatchScore || facialMatchScore) >= 75
+      );
+
+      const finalStatus: LandlordVerificationRecord['status'] = canAutoVerify
+        ? 'verified'
+        : 'pending_review';
+      const reviewReason = canAutoVerify
+        ? ''
+        : !emailPresent
+          ? t('البريد الإلكتروني غير مكتمل في الحساب — يُحال الطلب للمراجعة اليدوية.', 'Account email incomplete — queued for manual review.')
+          : analysis.reasonAr;
+
+      if (currentUserUid) {
+        await updateSupabaseKycStatus(currentUserUid, {
+          isLandlordVerified: finalStatus === 'verified',
+          isTenantVerified: finalStatus === 'verified',
+          nationalIdNumber: idCheck.normalized,
+          nationalIdFrontUrl: nationalIdFront || undefined,
+          nationalIdBackUrl: nationalIdBack || undefined,
+          ownershipDocUrl: deedDoc || undefined,
+          selfiePhotoUrl: uploadedSelfieUrl,
+          kycStatus: finalStatus,
+          kycReviewNote: reviewReason,
+          kycOcrSummary: {
+            ocrAvailable: analysis.ocrAvailable,
+            extractedName: analysis.extractedName,
+            extractedNationalId: analysis.extractedNationalId,
+            nameMatched: analysis.nameMatched,
+            reasonAr: reviewReason,
+          },
+          facialLivenessVerified: usedLiveCameraCapture,
+          facialMatchScore: analysis.faceMatchScore || facialMatchScore || 75,
+        }).catch(() => undefined);
+      }
+
       const record: LandlordVerificationRecord = {
         uid: currentUserUid || 'current_user',
-        fullName,
-        nationalIdNumber,
-        ownerPhone,
+        fullName: fullName.trim(),
+        nationalIdNumber: idCheck.normalized,
+        ownerPhone: ownerPhone.trim(),
         governorate,
         district,
-        status: 'verified',
+        status: finalStatus,
         nationalIdFrontUrl: nationalIdFront || undefined,
         nationalIdBackUrl: nationalIdBack || undefined,
         ownershipDocUrl: deedDoc || undefined,
         ownershipDocType: deedType,
         selfiePhotoUrl: uploadedSelfieUrl,
-        facialMatchScore: facialMatchScore || 98.6,
+        facialMatchScore: analysis.faceMatchScore || facialMatchScore || 75,
         submittedAtMs: Date.now(),
-        verifiedAtMs: Date.now(),
-        badgeLabelAr: 'مالك موثق بالهوية والملكية والتحقق البيومتري',
-        badgeLabelEn: 'Biometrically & Deed Verified Landlord',
+        verifiedAtMs: finalStatus === 'verified' ? Date.now() : undefined,
+        rejectionReason: finalStatus === 'pending_review' ? reviewReason : undefined,
+        badgeLabelAr:
+          finalStatus === 'verified'
+            ? 'مالك موثق بالهوية والملكية والتحقق البيومتري'
+            : 'طلب توثيق قيد المراجعة الإدارية',
+        badgeLabelEn:
+          finalStatus === 'verified'
+            ? 'Biometrically & Deed Verified Landlord'
+            : 'Verification Pending Admin Review',
       };
 
+      setSubmissionReviewReason(reviewReason);
       await onCompleteVerification(record);
-      setCurrentStep('approved_badge');
+      setCurrentStep(finalStatus === 'verified' ? 'approved_badge' : 'pending_review_notice');
     } catch (err) {
       console.error('[LandlordKycModal] Final verification upload/save failed:', err);
       setDocUploadError(
@@ -544,8 +739,11 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     if (fullName.trim().length < 5) {
                       errs.fullName = t('يرجى كتابة الاسم القانوني الكامل (5 أحرف على الأقل)', 'Please enter your full legal name (min 5 chars)');
                     }
-                    if (!VALIDATION_LIMITS.NATIONAL_ID_PATTERN.test(nationalIdNumber.trim())) {
-                      errs.nationalIdNumber = t('الرقم القومي المصري يجب أن يكون 14 رقماً ويبدأ بـ 2 أو 3', 'Egyptian National ID must be 14 digits starting with 2 or 3');
+                    const idCheck = validateEgyptianNationalIdStrict(nationalIdNumber);
+                    if (!idCheck.valid) {
+                      errs.nationalIdNumber =
+                        (lang === 'ar' ? idCheck.errorAr : idCheck.errorEn) ||
+                        t('الرقم القومي المصري غير صالح.', 'Egyptian National ID is invalid.');
                     }
                     if (governorate.trim().length < 2) {
                       errs.governorate = t('يرجى إدخال المحافظة', 'Please enter the governorate');
@@ -558,6 +756,7 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     }
                     setKycFieldErrors(errs);
                     if (Object.keys(errs).length === 0) {
+                      setNationalIdNumber(idCheck.normalized);
                       setCurrentStep('id_cards');
                     }
                   }}
@@ -627,11 +826,16 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     className="w-full py-2 px-3 bg-white hover:bg-slate-100 disabled:opacity-60 border border-slate-300 text-slate-700 text-xs font-semibold rounded-xl transition-colors"
                   >
                     {isUploadingDoc
-                      ? t('جاري الرفع...', 'Uploading...')
+                      ? t('جاري فحص جودة الصورة ورفعها...', 'Checking quality & uploading...')
                       : nationalIdFront
                         ? t('تغيير صورة الوجه', 'Change Front')
                         : t('تحميل صورة وجه البطاقة', 'Upload ID Front')}
                   </button>
+                  {frontIdError && (
+                    <p className="text-[11px] font-semibold text-rose-600 text-start leading-relaxed">
+                      {frontIdError}
+                    </p>
+                  )}
                 </div>
 
                 {/* ID Back */}
@@ -672,11 +876,16 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                     className="w-full py-2 px-3 bg-white hover:bg-slate-100 disabled:opacity-60 border border-slate-300 text-slate-700 text-xs font-semibold rounded-xl transition-colors"
                   >
                     {isUploadingDoc
-                      ? t('جاري الرفع...', 'Uploading...')
+                      ? t('جاري فحص جودة الصورة ورفعها...', 'Checking quality & uploading...')
                       : nationalIdBack
                         ? t('تغيير صورة الظهر', 'Change Back')
                         : t('تحميل صورة ظهر البطاقة', 'Upload ID Back')}
                   </button>
+                  {backIdError && (
+                    <p className="text-[11px] font-semibold text-rose-600 text-start leading-relaxed">
+                      {backIdError}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -931,16 +1140,35 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
               )}
 
               {/* Camera Actions */}
-              <div className="flex items-center justify-center gap-3">
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <input
+                  ref={selfieUploadInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFallbackSelfieUpload}
+                  className="hidden"
+                />
                 {!capturedSelfie ? (
-                  <button
-                    type="button"
-                    onClick={handleCaptureSnapshot}
-                    className="px-6 py-3 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl flex items-center gap-2 transition-all shadow-md shadow-purple-700/20"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>{t('التقاط صورة التحقق المباشرة', 'Take Live Verification Selfie')}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCaptureSnapshot}
+                      className="px-6 py-3 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl flex items-center gap-2 transition-all shadow-md shadow-purple-700/20"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>{t('التقاط صورة التحقق المباشرة بالكاميرا', 'Take Live Verification Selfie')}</span>
+                    </button>
+                    {!isCameraActive && (
+                      <button
+                        type="button"
+                        onClick={() => selfieUploadInputRef.current?.click()}
+                        className="px-4 py-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold text-xs rounded-xl flex items-center gap-2 transition-colors"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>{t('رفع سيلفي للمراجعة اليدوية', 'Upload Selfie for Review')}</span>
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -952,6 +1180,23 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {ocrAnalysisResult && (
+                <div
+                  className={`p-3 rounded-xl border text-xs ${
+                    ocrAnalysisResult.autoApproved
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <strong className="block mb-0.5">
+                    {ocrAnalysisResult.autoApproved
+                      ? t('✓ تطابق الاسم والوجه تلقائياً', '✓ Name & Face Matched Automatically')
+                      : t('⏳ نتيجة الفحص: يتطلب مراجعة إدارية (pending_review)', '⏳ Scan Result: Queued for Admin Review')}
+                  </strong>
+                  <span>{lang === 'ar' ? ocrAnalysisResult.reasonAr : ocrAnalysisResult.reasonEn}</span>
+                </div>
+              )}
 
               <div className="pt-4 flex items-center justify-between border-t border-slate-100">
                 <button
@@ -980,6 +1225,46 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
                       <span>{t('اعتماد التوثيق ومنح الشارة الموثقة', 'Submit & Award Verified Badge')}</span>
                     </>
                   )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 4B: Pending Manual Admin Review Notice */}
+          {currentStep === 'pending_review_notice' && (
+            <div className="text-center py-6 space-y-5">
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                <AlertCircle className="w-9 h-9" />
+              </div>
+              <div className="space-y-2">
+                <span className="inline-block px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold">
+                  {t('قيد المراجعة الإدارية (pending_review)', 'Pending Admin Review')}
+                </span>
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  {t('تم استلام طلب التوثيق الخاص بك بنجاح', 'Your Verification Request Has Been Submitted')}
+                </h3>
+                <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                  {submissionReviewReason ||
+                    t(
+                      'لم يتم منح علامة التوثيق تلقائياً — طلبك وصور البطاقة والسيلفي قيد المراجعة الآن من فريق الإدارة، وبمجرد الاعتماد ستُفعّل شارة التوثيق ويُتاح لك عرض وحداتك فوراً.',
+                      'Automatic verification was not granted. Your ID and selfie are queued for admin review; once approved, your badge and unit listing access will activate immediately.'
+                    )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep('personal_info')}
+                  className="px-5 py-2.5 border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-xl"
+                >
+                  {t('تعديل وإعادة تقديم البيانات', 'Update & Resubmit')}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-6 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold rounded-xl"
+                >
+                  {t('حسناً، العودة للمنصة', 'OK, Return to Platform')}
                 </button>
               </div>
             </div>

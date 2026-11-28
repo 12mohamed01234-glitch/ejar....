@@ -1,6 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { User } from 'firebase/auth';
 import {
+  addDoc,
+  collection,
   deleteDoc,
   doc,
   getDoc,
@@ -103,7 +105,10 @@ import {
 import { useI18n } from '../lib/i18n';
 import {
   supabase,
+  AdminKycProfileRecord,
+  adminReviewSupabaseKycProfile,
   deleteSupabaseApartment,
+  fetchSupabaseKycReviewQueue,
   updateSupabaseApartmentVerificationStatus,
   updateSupabaseApartmentDetails,
   createSupabaseApartment,
@@ -129,12 +134,18 @@ interface PlatformAdminConsoleProps {
   allChatThreads?: ChatThreadRecord[];
   onRequestSignIn: () => Promise<void>;
   onSwitchAccount: () => Promise<void>;
+  onKycDecisionApplied?: (
+    userId: string,
+    decision: 'verified' | 'rejected',
+    note: string
+  ) => void;
 }
 
 type AdminSection =
   | 'dashboard'
   | 'rates_and_settings'
   | 'listings_control'
+  | 'kyc_reviews'
   | 'users_and_bans'
   | 'moderation_and_contracts'
   | 'admin_activity_logs';
@@ -313,6 +324,7 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
   allChatThreads = [],
   onRequestSignIn,
   onSwitchAccount,
+  onKycDecisionApplied,
 }) => {
   const {
     lang,
@@ -372,6 +384,11 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
   const [editDraft, setEditDraft] = useState<ListingEditDraft | null>(null);
   const [savingListingId, setSavingListingId] = useState<string | null>(null);
   const [savingKycUserId, setSavingKycUserId] = useState<string | null>(null);
+  const [kycProfilesQueue, setKycProfilesQueue] = useState<AdminKycProfileRecord[]>([]);
+  const [loadingKycQueue, setLoadingKycQueue] = useState(false);
+  const [kycQueueFilter, setKycQueueFilter] = useState<'pending_review' | 'verified' | 'rejected' | 'all'>('pending_review');
+  const [adminKycDecisionNotes, setAdminKycDecisionNotes] = useState<Record<string, string>>({});
+  const [kycActionBusyUid, setKycActionBusyUid] = useState<string | null>(null);
   const [pendingPayments, setPendingPayments] = useState<PaymentTransactionRecord[]>([]);
   const [loadingPendingPayments, setLoadingPendingPayments] = useState(false);
   const [confirmingPaymentId, setConfirmingPaymentId] = useState<string | null>(null);
@@ -2928,6 +2945,108 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
     }
   };
 
+  const loadKycReviewQueue = async () => {
+    setLoadingKycQueue(true);
+    try {
+      const list = await fetchSupabaseKycReviewQueue();
+      setKycProfilesQueue(list);
+    } catch {
+      // ignore fetch error
+    } finally {
+      setLoadingKycQueue(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadKycReviewQueue();
+  }, []);
+
+  const handleAdminKycProfileDecision = async (
+    profile: AdminKycProfileRecord,
+    decision: 'verified' | 'rejected'
+  ) => {
+    if (kycActionBusyUid) return;
+    const note = (adminKycDecisionNotes[profile.uid] || '').trim();
+    if (decision === 'rejected' && note.length < 4) {
+      setErrorFeedback(
+        t(
+          'يرجى كتابة سبب واضح لرفض طلب التوثيق (4 أحرف على الأقل).',
+          'Please enter a clear rejection reason (at least 4 characters).'
+        )
+      );
+      return;
+    }
+
+    setKycActionBusyUid(profile.uid);
+    setErrorFeedback(null);
+    setStatusFeedback(null);
+    try {
+      const finalNote =
+        note ||
+        (decision === 'verified'
+          ? 'تمت مراجعة الهوية والمطابقة واعتماد التوثيق رسمياً من الإدارة.'
+          : 'تم رفض طلب التوثيق.');
+      await adminReviewSupabaseKycProfile(profile.uid, decision, finalNote);
+
+      // Best-effort Firestore sync + in-app notification
+      try {
+        await updateDoc(doc(db, 'landlordVerifications', profile.uid), {
+          status: decision,
+          rejectionReason: decision === 'rejected' ? finalNote : '',
+          verifiedAtMs: decision === 'verified' ? Date.now() : null,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // non-blocking
+      }
+
+      try {
+        await addDoc(collection(db, 'notifications'), {
+          recipientId: profile.uid,
+          actorId: currentUser?.uid || 'admin',
+          actorDisplayName: 'إدارة منصة إيجار',
+          recipientRole: profile.role,
+          statusType: decision === 'verified' ? 'approved' : 'cancelled',
+          relatedEntityType: 'system',
+          relatedEntityId: profile.uid,
+          title:
+            decision === 'verified'
+              ? 'تم اعتماد توثيق هويتك بالعلامة الزرقاء ✓'
+              : 'تم رفض طلب توثيق الهوية',
+          message:
+            decision === 'verified'
+              ? 'تهانينا! تم اعتماد بياناتك وصور البطاقة والسيلفي الحي من إدارة المنصة؛ يمكنك الآن عرض وحداتك وظهور شارة التوثيق.'
+              : `نأسف، تم رفض طلب توثيق الهوية للسبب التالي: ${finalNote}`,
+          isRead: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // non-blocking
+      }
+
+      setKycProfilesQueue((prev) =>
+        prev.map((p) =>
+          p.uid === profile.uid
+            ? { ...p, kycStatus: decision, kycReviewNote: finalNote }
+            : p
+        )
+      );
+      onKycDecisionApplied?.(profile.uid, decision, finalNote);
+      notifySuccess(
+        decision === 'verified'
+          ? t(`تم اعتماد توثيق حساب «${profile.displayName || profile.email}» بنجاح ✓`, `Approved verification for ${profile.displayName || profile.email} ✓`)
+          : t(`تم رفض توثيق حساب «${profile.displayName || profile.email}» وإرسال السبب للمستخدم.`, `Rejected verification for ${profile.displayName || profile.email}.`)
+      );
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : t('تعذر تحديث قرار التوثيق حالياً.', 'Failed to update KYC decision.')
+      );
+    } finally {
+      setKycActionBusyUid(null);
+    }
+  };
+
   useEffect(() => {
     void loadAdminPendingPayments();
   }, []);
@@ -3883,6 +4002,13 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
               icon: Building2,
               label: `${t('إدارة وحذف الإعلانات', 'Ads & Listings')} (${formatNumber(
                 unifiedListings.length
+              )})`,
+            },
+            {
+              id: 'kyc_reviews',
+              icon: ShieldCheck,
+              label: `${t('طلبات التوثيق (KYC)', 'KYC Reviews')} (${formatNumber(
+                kycProfilesQueue.filter((k) => k.kycStatus === 'pending_review').length
               )})`,
             },
             {
@@ -5067,6 +5193,211 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* SECTION 2B: KYC IDENTITY VERIFICATION REVIEW QUEUE                    */}
+      {/* ===================================================================== */}
+      {activeSection === 'kyc_reviews' && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-blue-700" />
+                <span>{t('مراجعة طلبات توثيق الهوية والبطاقة والكاميرا (KYC)', 'Identity & Biometric KYC Review Queue')}</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {t(
+                  'عاين بيانات المستخدم وصورتي البطاقة والسيلفي الحية ونتيجة الفحص الآلي ثم اعتمد التوثيق أو ارفضه مع ذكر السبب.',
+                  'Inspect user details, ID front/back photos, live selfie, and OCR/match result, then approve or reject with reason.'
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={loadingKycQueue}
+              onClick={() => void loadKycReviewQueue()}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700"
+            >
+              {loadingKycQueue ? t('جاري التحديث...', 'Refreshing...') : t('تحديث الطلبات', 'Refresh Queue')}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'pending_review', label: t('المعلّقة للمراجعة', 'Pending Review') },
+                { id: 'verified', label: t('المعتمدة', 'Verified') },
+                { id: 'rejected', label: t('المرفوضة', 'Rejected') },
+                { id: 'all', label: t('الكل', 'All') },
+              ] as const
+            ).map((f) => {
+              const count =
+                f.id === 'all'
+                  ? kycProfilesQueue.length
+                  : kycProfilesQueue.filter((p) => p.kycStatus === f.id).length;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setKycQueueFilter(f.id)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                    kycQueueFilter === f.id
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {f.label} ({formatNumber(count)})
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const visibleQueue =
+              kycQueueFilter === 'all'
+                ? kycProfilesQueue
+                : kycProfilesQueue.filter((p) => p.kycStatus === kycQueueFilter);
+
+            if (loadingKycQueue && visibleQueue.length === 0) {
+              return (
+                <div className="py-10 text-center text-xs text-slate-500">
+                  {t('جاري تحميل طلبات التوثيق...', 'Loading KYC requests...')}
+                </div>
+              );
+            }
+            if (visibleQueue.length === 0) {
+              return (
+                <div className="py-10 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                  {t('لا توجد طلبات توثيق مطابقة لهذا الفلتر حالياً.', 'No matching KYC requests in this filter.')}
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-4">
+                {visibleQueue.map((profile) => {
+                  const statusBadge =
+                    profile.kycStatus === 'verified'
+                      ? { cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', text: t('موثق ✓', 'Verified ✓') }
+                      : profile.kycStatus === 'rejected'
+                        ? { cls: 'bg-rose-50 text-rose-800 border-rose-200', text: t('مرفوض ✗', 'Rejected ✗') }
+                        : { cls: 'bg-amber-50 text-amber-900 border-amber-200', text: t('قيد المراجعة ⏳', 'Pending Review ⏳') };
+
+                  return (
+                    <div key={profile.uid} className="border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 bg-slate-50/40">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-slate-900">
+                              {profile.displayName || profile.email}
+                            </span>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusBadge.cls}`}>
+                              {statusBadge.text}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 text-[10px] font-bold">
+                              {profile.role === 'landlord' ? t('مالك', 'Landlord') : t('مستأجر', 'Tenant')}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-600 font-mono flex flex-wrap gap-x-4 gap-y-1">
+                            <span>{profile.email}</span>
+                            <span>{t('هاتف:', 'Phone:')} {profile.phone || '—'}</span>
+                            <span>{t('الرقم القومي:', 'National ID:')} {profile.nationalIdNumber || '—'}</span>
+                          </div>
+                        </div>
+
+                        <div className="text-end text-xs">
+                          <div className="font-bold text-slate-700">
+                            {t('تطابق الوجه الآلي:', 'Face Match:')}
+                            <span className="ms-1 font-mono text-blue-700">
+                              {formatNumber(profile.facialMatchScore)}%
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {profile.facialLivenessVerified
+                              ? t('✓ التقطت بالكاميرا الحية', '✓ Live camera capture')
+                              : t('⚠ رفع يدوي / غير مكتمل', '⚠ Manual upload / incomplete')}
+                          </div>
+                        </div>
+                      </div>
+
+                      {(profile.kycReviewNote || profile.kycOcrSummary?.reasonAr) && (
+                        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-950">
+                          <strong className="block mb-0.5">{t('نتيجة الفحص الآلي / الملاحظة:', 'Scan Result / Review Note:')}</strong>
+                          <span>{profile.kycReviewNote || profile.kycOcrSummary?.reasonAr}</span>
+                          {profile.kycOcrSummary?.extractedName && (
+                            <span className="block mt-1 font-semibold text-slate-800">
+                              {t('الاسم المقروء من البطاقة:', 'Card Extracted Name:')} {profile.kycOcrSummary.extractedName}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 3 Images Preview: ID Front, ID Back, Live Selfie */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {[
+                          { label: t('وجه البطاقة', 'ID Front'), url: profile.nationalIdFrontUrl },
+                          { label: t('ظهر البطاقة', 'ID Back'), url: profile.nationalIdBackUrl },
+                          { label: t('السيلفي الحية', 'Live Selfie'), url: profile.selfiePhotoUrl },
+                        ].map((imgItem, idx) => (
+                          <div key={idx} className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-1.5">
+                            <span className="text-[11px] font-bold text-slate-700 block">{imgItem.label}</span>
+                            {imgItem.url ? (
+                              <a href={imgItem.url} target="_blank" rel="noopener noreferrer" className="block">
+                                <img
+                                  src={imgItem.url}
+                                  alt={imgItem.label}
+                                  className="w-full h-36 object-contain rounded-lg bg-slate-100 border border-slate-100"
+                                />
+                              </a>
+                            ) : (
+                              <div className="w-full h-36 rounded-lg bg-slate-100 flex items-center justify-center text-[11px] text-slate-400">
+                                {t('لا توجد صورة مرفوعة', 'No image uploaded')}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Admin Decision Controls */}
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-slate-200">
+                        <input
+                          type="text"
+                          value={adminKycDecisionNotes[profile.uid] ?? ''}
+                          onChange={(e) =>
+                            setAdminKycDecisionNotes((prev) => ({ ...prev, [profile.uid]: e.target.value }))
+                          }
+                          placeholder={t('اكتب ملاحظة أو سبب الرفض (مطلوب عند الرفض)...', 'Enter review note or rejection reason...')}
+                          className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
+                        />
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={kycActionBusyUid === profile.uid}
+                            onClick={() => void handleAdminKycProfileDecision(profile, 'verified')}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold"
+                          >
+                            {kycActionBusyUid === profile.uid
+                              ? t('جاري التنفيذ...', 'Processing...')
+                              : t('اعتماد التوثيق (Verified)', 'Approve (Verified)')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={kycActionBusyUid === profile.uid}
+                            onClick={() => void handleAdminKycProfileDecision(profile, 'rejected')}
+                            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold"
+                          >
+                            {t('رفض مع السبب', 'Reject with Reason')}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 
