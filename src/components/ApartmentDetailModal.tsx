@@ -199,8 +199,7 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
   const isBookedByCurrentUser = Boolean(
     (matchingTenantBooking &&
       (matchingTenantBooking.status === 'escrow_paid' ||
-        matchingTenantBooking.status === 'completed' ||
-        Boolean(matchingTenantBooking.paymentReference))) ||
+        matchingTenantBooking.status === 'completed')) ||
     (currentUserUid && currentUserUid === apartment.ownerId)
   );
   const unlockedContact = resolveUnlockedApartmentContact(apartment, isBookedByCurrentUser);
