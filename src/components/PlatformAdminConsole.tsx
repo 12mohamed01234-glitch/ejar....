@@ -1814,6 +1814,20 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
       // 1. Persist to Supabase Database
       await saveSupabasePlatformSettings(cleanSettingsPayload);
 
+      // 1b. Sync commission_rate_pct across existing Supabase apartments per category
+      const categoryRateUpdates: Array<[string, number]> = [
+        ['family_apartment', nextFamilyCommission],
+        ['whole_house', nextWholeHouseCommission],
+        ['hotel_room', nextHotelCommission],
+        ['industrial_factory', nextFactoryCommission],
+        ['student_housing', nextStudentCommission],
+      ];
+      await Promise.allSettled(
+        categoryRateUpdates.map(([cat, rate]) =>
+          supabase.from('apartments').update({ commission_rate_pct: rate }).eq('category', cat)
+        )
+      );
+
       // 2. Broadcast via Supabase Realtime Channel
       void broadcastSupabasePlatformSettings(cleanSettingsPayload);
 

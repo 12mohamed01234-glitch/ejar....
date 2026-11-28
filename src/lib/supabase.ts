@@ -17,6 +17,7 @@ import {
   PaymentTransactionRecord,
   PaymentChannelMode,
   PaymentTransactionStatus,
+  ElectronicContractRecord,
 } from './validation';
 import { UserAccountData } from '../components/AuthModal';
 
@@ -1418,5 +1419,84 @@ export async function updateSupabasePaymentStatus(
         updated_at: new Date().toISOString(),
       })
       .eq('id', updates.bookingId);
+  }
+}
+
+// ==============================================================================
+// 6. ELECTRONIC LEASE CONTRACTS SERVICE (Supabase + LocalStorage Fallback)
+// ==============================================================================
+export async function fetchSupabaseElectronicContract(
+  bookingId: string
+): Promise<ElectronicContractRecord | null> {
+  if (!bookingId) return null;
+  const localKey = `ejar_contract_${bookingId}`;
+  try {
+    const { data, error } = await supabase
+      .from('electronic_contracts')
+      .select('contract_payload')
+      .eq('booking_id', bookingId)
+      .maybeSingle();
+
+    if (error) {
+      if (isMissingTableError(error)) {
+        return getLocal<ElectronicContractRecord | null>(localKey, null);
+      }
+      console.warn('[Supabase Electronic Contract Fetch Notice]:', error.message);
+      return getLocal<ElectronicContractRecord | null>(localKey, null);
+    }
+
+    if (data?.contract_payload && typeof data.contract_payload === 'object') {
+      const record = data.contract_payload as ElectronicContractRecord;
+      setLocal(localKey, record);
+      return record;
+    }
+    return getLocal<ElectronicContractRecord | null>(localKey, null);
+  } catch (err) {
+    console.warn('[Supabase Electronic Contract Fetch Fallback]:', err);
+    return getLocal<ElectronicContractRecord | null>(localKey, null);
+  }
+}
+
+export async function upsertSupabaseElectronicContract(
+  contract: ElectronicContractRecord
+): Promise<{ contract: ElectronicContractRecord; syncedToSupabase: boolean }> {
+  const localKey = `ejar_contract_${contract.bookingId}`;
+  const updated: ElectronicContractRecord = {
+    ...contract,
+    updatedAtMs: Date.now(),
+  };
+  setLocal(localKey, updated);
+
+  try {
+    const { error } = await supabase.from('electronic_contracts').upsert(
+      {
+        id: updated.id,
+        booking_id: updated.bookingId,
+        contract_reference: updated.contractReference,
+        apartment_id: updated.apartmentId,
+        tenant_id: updated.tenantId,
+        landlord_id: updated.landlordId,
+        status: updated.status,
+        tenant_signed_at: updated.tenantSignedAtMs
+          ? new Date(updated.tenantSignedAtMs).toISOString()
+          : null,
+        landlord_signed_at: updated.landlordSignedAtMs
+          ? new Date(updated.landlordSignedAtMs).toISOString()
+          : null,
+        contract_payload: updated,
+        created_at: new Date(updated.createdAtMs).toISOString(),
+        updated_at: new Date(updated.updatedAtMs).toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      console.warn('[Supabase Electronic Contract Save Notice]:', error.message);
+      return { contract: updated, syncedToSupabase: false };
+    }
+    return { contract: updated, syncedToSupabase: true };
+  } catch (err) {
+    console.warn('[Supabase Electronic Contract Save Fallback]:', err);
+    return { contract: updated, syncedToSupabase: false };
   }
 }

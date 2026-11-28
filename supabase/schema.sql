@@ -434,8 +434,58 @@ DROP POLICY IF EXISTS "Admins manage all payments" ON public.payments;
 CREATE POLICY "Admins manage all payments" ON public.payments
   FOR ALL USING (public.is_admin_user()) WITH CHECK (public.is_admin_user());
 
--- 9. SERVER-SIDE INTEGRITY TRIGGERS FOR BOOKINGS & PAYMENTS
--- Enforces monthly-only for non-hotels & recalculates escrow/commission from `public.apartments`
+-- 9. SERVER-SIDE INTEGRITY TRIGGERS FOR BOOKINGS & PAYMENTS (DOUBLE-SIDED COMMISSION)
+-- Helper: resolves live admin commission rate R% from __platform_settings__ by category,
+-- falling back to apartment.commission_rate_pct or 10%.
+CREATE OR REPLACE FUNCTION public.resolve_effective_commission_pct(
+  p_category TEXT,
+  p_apt_rate NUMERIC
+)
+RETURNS NUMERIC
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  settings_raw TEXT;
+  settings_json JSONB;
+  cat_key TEXT;
+  resolved_rate NUMERIC;
+BEGIN
+  SELECT ownership_doc_url INTO settings_raw
+  FROM public.profiles
+  WHERE id = '__platform_settings__'
+  LIMIT 1;
+
+  IF settings_raw IS NOT NULL AND left(trim(settings_raw), 1) = '{' THEN
+    BEGIN
+      settings_json := settings_raw::jsonb;
+      cat_key := CASE p_category
+        WHEN 'family_apartment' THEN 'familyApartmentCommissionPct'
+        WHEN 'whole_house' THEN 'wholeHouseCommissionPct'
+        WHEN 'hotel_room' THEN 'hotelRoomCommissionPct'
+        WHEN 'industrial_factory' THEN 'industrialFactoryCommissionPct'
+        WHEN 'student_housing' THEN 'studentHousingCommissionPct'
+        ELSE 'commissionRatePct'
+      END;
+
+      resolved_rate := COALESCE(
+        NULLIF(settings_json ->> cat_key, '')::NUMERIC,
+        NULLIF(settings_json ->> 'commissionRatePct', '')::NUMERIC
+      );
+      IF resolved_rate IS NOT NULL AND resolved_rate >= 0 AND resolved_rate <= 50 THEN
+        RETURN ROUND(resolved_rate);
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      -- ignore malformed JSON and fall back to apartment rate
+    END;
+  END IF;
+
+  RETURN GREATEST(0, LEAST(50, ROUND(COALESCE(p_apt_rate, 10))));
+END;
+$$;
+
+-- Enforces monthly-only for non-hotels & recalculates Double-Sided Commission (2 * R%) from live admin settings / apartments
 CREATE OR REPLACE FUNCTION public.verify_booking_amounts_before_insert()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -448,8 +498,11 @@ DECLARE
   apt_daily NUMERIC;
   apt_bed NUMERIC;
   apt_rate NUMERIC;
+  effective_rate NUMERIC;
   unit_price NUMERIC;
-  expected_fee NUMERIC;
+  tenant_fee NUMERIC;
+  landlord_fee NUMERIC;
+  expected_online_total NUMERIC;
 BEGIN
   SELECT category, monthly_rent_egp, daily_rate_egp, student_price_per_bed_egp, commission_rate_pct
   INTO apt_cat, apt_monthly, apt_daily, apt_bed, apt_rate
@@ -469,11 +522,15 @@ BEGIN
       unit_price := apt_monthly;
     END IF;
 
-    expected_fee := ROUND(unit_price * (GREATEST(0, LEAST(100, COALESCE(apt_rate, 10))) / 100.0));
+    effective_rate := public.resolve_effective_commission_pct(apt_cat, apt_rate);
+    tenant_fee := ROUND(unit_price * (effective_rate / 100.0));
+    landlord_fee := ROUND(unit_price * (effective_rate / 100.0));
+    expected_online_total := tenant_fee + landlord_fee;
+
     NEW.total_rent_egp := unit_price;
-    IF expected_fee > 0 AND COALESCE(NEW.escrow_amount_egp, 0) < expected_fee THEN
-      NEW.escrow_amount_egp := expected_fee;
-      NEW.commission_amount_egp := expected_fee;
+    IF expected_online_total > 0 AND COALESCE(NEW.escrow_amount_egp, 0) < expected_online_total THEN
+      NEW.escrow_amount_egp := expected_online_total;
+      NEW.commission_amount_egp := expected_online_total;
     END IF;
   END IF;
 
@@ -494,27 +551,35 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+  apt_cat TEXT;
   apt_monthly NUMERIC;
   apt_rate NUMERIC;
-  expected_fee NUMERIC;
+  effective_rate NUMERIC;
+  tenant_fee NUMERIC;
+  landlord_fee NUMERIC;
+  expected_online_total NUMERIC;
+  expected_landlord_remaining NUMERIC;
 BEGIN
   IF NEW.channel_mode = 'booking_request' OR COALESCE(NEW.is_demo, false) = true THEN
     RETURN NEW;
   END IF;
 
-  SELECT monthly_rent_egp, commission_rate_pct
-  INTO apt_monthly, apt_rate
+  SELECT category, monthly_rent_egp, commission_rate_pct
+  INTO apt_cat, apt_monthly, apt_rate
   FROM public.apartments
   WHERE id = NEW.apartment_id;
 
   IF FOUND AND apt_monthly > 0 THEN
-    expected_fee := ROUND(apt_monthly * (GREATEST(0, LEAST(100, COALESCE(apt_rate, 10))) / 100.0));
-    IF expected_fee > 0 AND COALESCE(NEW.amount_egp, 0) <= 0 THEN
-      NEW.amount_egp := expected_fee;
+    effective_rate := public.resolve_effective_commission_pct(apt_cat, apt_rate);
+    tenant_fee := ROUND(apt_monthly * (effective_rate / 100.0));
+    landlord_fee := ROUND(apt_monthly * (effective_rate / 100.0));
+    expected_online_total := tenant_fee + landlord_fee;
+    expected_landlord_remaining := GREATEST(0, apt_monthly - landlord_fee);
+
+    IF expected_online_total > 0 AND (COALESCE(NEW.amount_egp, 0) <= 0 OR NEW.amount_egp < expected_online_total - 2) THEN
+      NEW.amount_egp := expected_online_total;
     END IF;
-    IF COALESCE(NEW.landlord_remaining_egp, 0) <= 0 THEN
-      NEW.landlord_remaining_egp := GREATEST(0, apt_monthly - NEW.amount_egp);
-    END IF;
+    NEW.landlord_remaining_egp := expected_landlord_remaining;
   END IF;
 
   RETURN NEW;
@@ -526,3 +591,46 @@ CREATE TRIGGER trg_verify_payment_amounts
   BEFORE INSERT ON public.payments
   FOR EACH ROW
   EXECUTE FUNCTION public.verify_payment_amounts_before_insert();
+
+-- 10. ELECTRONIC LEASE CONTRACTS TABLE & RLS
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.electronic_contracts (
+  id TEXT PRIMARY KEY,
+  booking_id TEXT NOT NULL UNIQUE,
+  contract_reference TEXT NOT NULL,
+  apartment_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  landlord_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'pending_signatures', 'signed_by_both')),
+  tenant_signed_at TIMESTAMPTZ,
+  landlord_signed_at TIMESTAMPTZ,
+  contract_payload JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.electronic_contracts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Parties and admins view contracts" ON public.electronic_contracts;
+CREATE POLICY "Parties and admins view contracts" ON public.electronic_contracts
+  FOR SELECT USING (
+    auth.uid()::text = tenant_id
+    OR auth.uid()::text = landlord_id
+    OR public.is_admin_user()
+  );
+
+DROP POLICY IF EXISTS "Parties create contracts" ON public.electronic_contracts;
+CREATE POLICY "Parties create contracts" ON public.electronic_contracts
+  FOR INSERT WITH CHECK (
+    auth.uid()::text = tenant_id
+    OR auth.uid()::text = landlord_id
+    OR public.is_admin_user()
+  );
+
+DROP POLICY IF EXISTS "Parties update contracts" ON public.electronic_contracts;
+CREATE POLICY "Parties update contracts" ON public.electronic_contracts
+  FOR UPDATE USING (
+    auth.uid()::text = tenant_id
+    OR auth.uid()::text = landlord_id
+    OR public.is_admin_user()
+  );

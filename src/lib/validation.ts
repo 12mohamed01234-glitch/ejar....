@@ -1330,6 +1330,44 @@ export interface PaymentTransactionRecord {
   updatedAtMs: number;
 }
 
+export type ElectronicContractStatus = 'draft' | 'pending_signatures' | 'signed_by_both';
+
+export interface ElectronicContractRecord {
+  id: string;
+  bookingId: string;
+  contractReference: string;
+  apartmentId: string;
+  apartmentTitle: string;
+  category: ListingCategory;
+  governorate: string;
+  district: string;
+  exactAddress?: string;
+  unitSpecsSummary: string;
+  tenantId: string;
+  tenantName: string;
+  tenantPhone?: string;
+  tenantNationalId?: string;
+  landlordId: string;
+  landlordName: string;
+  landlordPhone?: string;
+  landlordNationalId?: string;
+  monthlyRentEgp: number;
+  leaseMonths: number;
+  rentalUnit: RentalUnitType;
+  onlinePaidEgp: number;
+  landlordRemainingEgp: number;
+  startDateIso: string;
+  additionalClauses: string[];
+  penaltyClauses: string[];
+  status: ElectronicContractStatus;
+  tenantSignedAtMs?: number;
+  tenantSignedName?: string;
+  landlordSignedAtMs?: number;
+  landlordSignedName?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export function generatePaymentReferenceCode(prefix = 'EJAR'): string {
   const stamp = Date.now().toString().slice(-6);
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -1338,23 +1376,28 @@ export function generatePaymentReferenceCode(prefix = 'EJAR'): string {
 
 export interface EjarEscrowPricingStructure {
   monthlyRentEgp: number; // First month / unit rent (100%)
-  commissionRatePct: number; // Dynamic % configured in Admin Console (e.g. 10, 12)
-  remainingRatePct: number; // 100 - commissionRatePct (e.g. 90, 88)
-  tenantCommissionRatePct: number; // Dynamic rate from Admin Console
-  tenantCommissionEgp: number; // Online due based on dynamic rate
-  landlordCommissionRatePct: number; // Dynamic rate from Admin Console
-  landlordCommissionEgp: number; // Online due based on dynamic rate
-  onlineDueTotalEgp: number; // monthlyRent * (rate / 100) on 1st month only
-  remainingFirstMonthEgp: number; // monthlyRent - onlineDueTotalEgp
+  commissionRatePct: number; // Dynamic R% configured in Admin Console (e.g. 15%)
+  onlineDueRatePct: number; // 2 * R% total payable online (e.g. 30%)
+  remainingRatePct: number; // 100 - R% remaining to landlord on handover (e.g. 85%)
+  tenantCommissionRatePct: number; // R% on tenant (non-refundable service fee)
+  tenantCommissionEgp: number; // tenantFee = Math.round(firstMonthRent * (R / 100))
+  landlordCommissionRatePct: number; // R% on landlord (earnest deposit deducted from 1st month)
+  landlordCommissionEgp: number; // landlordFee = Math.round(firstMonthRent * (R / 100))
+  onlineDueTotalEgp: number; // tenantFee + landlordFee (= 2 * R% on 1st month)
+  remainingFirstMonthEgp: number; // firstMonthRent - landlordFee (= 100% - R%)
   remainingPayableToLandlordEgp: number; // Remaining 1st month payable to landlord on handover
+  totalFirstMonthCostForTenantEgp: number; // firstMonthRent + tenantFee
   totalLeaseCommitmentEgp: number; // Unit base rent (without multiplying months)
 }
 
 /**
- * Dynamic upfront escrow formula linked to Admin Console settings (FIRST MONTH ONLY):
- * - rate = commissionRatePct configured in Admin Console (e.g. 10% or 12%)
- * - onlineAmount = monthlyRent * (rate / 100)
- * - ownerRemainingFirstMonth = monthlyRent - onlineAmount (e.g. 90% when rate=10%, 88% when rate=12%)
+ * Dynamic Double-Sided Commission formula linked to Admin Console settings (FIRST MONTH ONLY):
+ * - R = commissionRatePct configured in Admin Console (e.g. 15%)
+ * - tenantFee = Math.round(firstMonthRent * (R / 100)) (non-refundable platform service fee)
+ * - landlordFee = Math.round(firstMonthRent * (R / 100)) (earnest deposit deducted from 1st month)
+ * - onlinePayableTotal = tenantFee + landlordFee (2 * R% paid online now)
+ * - landlordRemainingAtHandover = firstMonthRent - landlordFee (100% - R%)
+ * - totalFirstMonthCostForTenant = firstMonthRent + tenantFee
  */
 export function computeEjarEscrowPricing(
   firstMonthRentEgp: number,
@@ -1365,20 +1408,25 @@ export function computeEjarEscrowPricing(
     VALIDATION_LIMITS.COMMISSION_MIN,
     Math.min(VALIDATION_LIMITS.COMMISSION_MAX, Math.round(commissionRatePct))
   );
-  const onlineDue = Math.round(safeFirstMonth * (safeRate / 100));
-  const remainingFirstMonth = Math.max(0, safeFirstMonth - onlineDue);
+  const tenantFee = Math.round(safeFirstMonth * (safeRate / 100));
+  const landlordFee = Math.round(safeFirstMonth * (safeRate / 100));
+  const onlineDueTotal = tenantFee + landlordFee;
+  const landlordRemainingAtHandover = Math.max(0, safeFirstMonth - landlordFee);
   const remainingRate = Math.max(0, 100 - safeRate);
+  const totalFirstMonthCostForTenant = safeFirstMonth + tenantFee;
   return {
     monthlyRentEgp: safeFirstMonth,
     commissionRatePct: safeRate,
+    onlineDueRatePct: safeRate * 2,
     remainingRatePct: remainingRate,
     tenantCommissionRatePct: safeRate,
-    tenantCommissionEgp: onlineDue,
+    tenantCommissionEgp: tenantFee,
     landlordCommissionRatePct: safeRate,
-    landlordCommissionEgp: onlineDue,
-    onlineDueTotalEgp: onlineDue,
-    remainingFirstMonthEgp: remainingFirstMonth,
-    remainingPayableToLandlordEgp: remainingFirstMonth,
+    landlordCommissionEgp: landlordFee,
+    onlineDueTotalEgp: onlineDueTotal,
+    remainingFirstMonthEgp: landlordRemainingAtHandover,
+    remainingPayableToLandlordEgp: landlordRemainingAtHandover,
+    totalFirstMonthCostForTenantEgp: totalFirstMonthCostForTenant,
     totalLeaseCommitmentEgp: safeFirstMonth,
   };
 }

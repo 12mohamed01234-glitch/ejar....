@@ -112,13 +112,13 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
 
   const defaultRentalUnit: RentalUnitType =
     activeRentalRequest &&
-    !(activeRentalRequest.rentalUnit === 'day' && apartment?.category !== 'hotel_room')
+      !(activeRentalRequest.rentalUnit === 'day' && apartment?.category !== 'hotel_room')
       ? activeRentalRequest.rentalUnit
       : apartment?.category === 'hotel_room' && (apartment.dailyRateEgp ?? 0) > 0
         ? 'day'
         : apartment?.category === 'student_housing' &&
-            (apartment.studentBedsCount ?? 0) > 0 &&
-            (apartment.studentPricePerBedEgp ?? 0) > 0
+          (apartment.studentBedsCount ?? 0) > 0 &&
+          (apartment.studentPricePerBedEgp ?? 0) > 0
           ? 'student_bed'
           : 'month';
 
@@ -194,13 +194,13 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
     if (!apartment) return;
     const nextUnit: RentalUnitType =
       activeRentalRequest &&
-      !(activeRentalRequest.rentalUnit === 'day' && apartment.category !== 'hotel_room')
+        !(activeRentalRequest.rentalUnit === 'day' && apartment.category !== 'hotel_room')
         ? activeRentalRequest.rentalUnit
         : apartment.category === 'hotel_room' && apartment.dailyRateEgp > 0
           ? 'day'
           : apartment.category === 'student_housing' &&
-              apartment.studentBedsCount > 0 &&
-              apartment.studentPricePerBedEgp > 0
+            apartment.studentBedsCount > 0 &&
+            apartment.studentPricePerBedEgp > 0
             ? 'student_bed'
             : 'month';
     setRentalUnit(nextUnit);
@@ -251,14 +251,19 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
   const safeUnitsCount = Math.max(1, Math.min(365, Math.round(unitsCount || 1)));
   const totalRentEgp = unitPriceEgp;
 
-  /* ===== معادلة الحساب الديناميكية المرتبطة بإعدادات لوحة الأدمن =====
-   * rate = النسبة المئوية المعتمدة لهذا القسم في لوحة الأدمن (مثلاً 10% أو 12%)
-   * المستحق دفعه أونلاين الآن (من الشهر الأول فقط): onlineAmount = monthlyRent * (rate / 100)
-   * المتبقي للمالك عند المقابلة والاستلام (من الشهر الأول): ownerRemainingFirstMonth = monthlyRent - onlineAmount
+  /* ===== معادلة العمولة المزدوجة الديناميكية المرتبطة بإعدادات لوحة الأدمن =====
+   * R = النسبة المئوية المعتمدة لهذا القسم في لوحة الأدمن (مثلاً 15%)
+   * tenantFee = Math.round(firstMonthRent * (R / 100)) — رسوم خدمة المنصة على المستأجر (غير مستردة بعد إتمام الحجز)
+   * landlordFee = Math.round(firstMonthRent * (R / 100)) — عمولة/مقدم من المالك (تُخصم من إيجار الشهر الأول)
+   * onlinePayableTotal = tenantFee + landlordFee (= 2 * R% من الشهر الأول)
+   * landlordRemainingAtHandover = firstMonthRent - landlordFee (= 100% - R%)
    */
   const escrowPricing = computeEjarEscrowPricing(unitPriceEgp, effectiveCommissionRatePct);
   const ratePct = escrowPricing.commissionRatePct;
+  const onlineDueRatePct = escrowPricing.onlineDueRatePct;
   const remainingPct = escrowPricing.remainingRatePct;
+  const tenantFeeEgp = escrowPricing.tenantCommissionEgp;
+  const landlordFeeEgp = escrowPricing.landlordCommissionEgp;
   const onlineDueTotalEgp = escrowPricing.onlineDueTotalEgp;
   const remainingOnHandoverEgp = escrowPricing.remainingFirstMonthEgp;
   const platformCommissionEgp = escrowPricing.onlineDueTotalEgp;
@@ -282,9 +287,9 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
       ? t(`${safeUnitsCount} ليلة`, `${safeUnitsCount} nights`)
       : activeRentalUnit === 'student_bed'
         ? t(
-            `${effectiveBedsBooked} سرير × ${safeUnitsCount} شهر`,
-            `${effectiveBedsBooked} bed(s) × ${safeUnitsCount} mo`
-          )
+          `${effectiveBedsBooked} سرير × ${safeUnitsCount} شهر`,
+          `${effectiveBedsBooked} bed(s) × ${safeUnitsCount} mo`
+        )
         : t(`${safeUnitsCount} شهر`, `${safeUnitsCount} months`);
 
   const handleRentalUnitChange = (nextUnit: RentalUnitType) => {
@@ -336,8 +341,8 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
 
   const hasLivePaymob = Boolean(
     gatewayStatus?.providers.card_meeza ||
-      gatewayStatus?.providers.mobile_wallet ||
-      gatewayStatus?.providers.fawry
+    gatewayStatus?.providers.mobile_wallet ||
+    gatewayStatus?.providers.fawry
   );
 
   const handleConfirmEscrowPayment = async (e?: React.FormEvent) => {
@@ -353,13 +358,13 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
       setErrorMsg(
         isBanned
           ? t(
-              `تم تقييد حسابك من قِبل إدارة المنصة: ${banRecord?.reason || ''}`,
-              `Account restricted: ${banRecord?.reason || ''}`
-            )
+            `تم تقييد حسابك من قِبل إدارة المنصة: ${banRecord?.reason || ''}`,
+            `Account restricted: ${banRecord?.reason || ''}`
+          )
           : t(
-              'الحجوزات الجديدة متوقفة مؤقتاً بقرار من إدارة الموقع.',
-              'New bookings are temporarily paused by administration.'
-            )
+            'الحجوزات الجديدة متوقفة مؤقتاً بقرار من إدارة الموقع.',
+            'New bookings are temporarily paused by administration.'
+          )
       );
       return;
     }
@@ -767,9 +772,9 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
               ? 'تم تسجيل طلب التحويل — بانتظار المراجعة'
               : 'تم إرسال طلب حجز مبدئي للمالك',
           message: isConfirmedPaid
-            ? `تم سداد ${formatEgp(onlineDueTotalEgp)} ج.م (${ratePct}% من الشهر الأول) لوحدة «${safeTitle}» برقم مرجعي ${referenceCode}.`
+            ? `تم سداد ${formatEgp(onlineDueTotalEgp)} ج.م (${onlineDueRatePct}% إجمالاً: ${ratePct}% مستأجر + ${ratePct}% مالك) لوحدة «${safeTitle}» برقم مرجعي ${referenceCode}.`
             : txStatus === 'pending_verification'
-              ? `تم استلام بيانات وإثبات التحويل (${formatEgp(onlineDueTotalEgp)} ج.م — نسبة ${ratePct}%) برقم مرجعي ${referenceCode} وجارٍ المراجعة.`
+              ? `تم استلام بيانات وإثبات التحويل (${formatEgp(onlineDueTotalEgp)} ج.م — نسبة ${onlineDueRatePct}% مزدوجة) برقم مرجعي ${referenceCode} وجارٍ المراجعة.`
               : `تم إرسال طلب حجز مبدئي لوحدة «${safeTitle}» برقم مرجعي ${referenceCode}.`,
           isRead: false,
           createdAt: serverTimestamp(),
@@ -875,9 +880,9 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
         err instanceof Error && err.message
           ? err.message
           : t(
-              'تعذر تسجيل العملية في قاعدة البيانات حالياً. يرجى المحاولة مرة أخرى.',
-              'Could not record transaction right now. Please try again.'
-            )
+            'تعذر تسجيل العملية في قاعدة البيانات حالياً. يرجى المحاولة مرة أخرى.',
+            'Could not record transaction right now. Please try again.'
+          )
       );
     } finally {
       setProcessing(false);
@@ -951,11 +956,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
         {receiptData ? (
           <div className="p-6 space-y-5">
             <div
-              className={`flex items-start gap-3 rounded-xl p-4 border ${
-                receiptData.status === 'confirmed'
-                  ? 'bg-emerald-50 border-emerald-200'
-                  : 'bg-amber-50 border-amber-200'
-              }`}
+              className={`flex items-start gap-3 rounded-xl p-4 border ${receiptData.status === 'confirmed'
+                ? 'bg-emerald-50 border-emerald-200'
+                : 'bg-amber-50 border-amber-200'
+                }`}
             >
               {receiptData.status === 'confirmed' ? (
                 <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0 mt-0.5" />
@@ -964,9 +968,8 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
               )}
               <div className="flex-1 min-w-0 space-y-1">
                 <h3
-                  className={`text-sm font-bold ${
-                    receiptData.status === 'confirmed' ? 'text-emerald-950' : 'text-amber-950'
-                  }`}
+                  className={`text-sm font-bold ${receiptData.status === 'confirmed' ? 'text-emerald-950' : 'text-amber-950'
+                    }`}
                 >
                   {receiptData.status === 'confirmed'
                     ? t('تم تأكيد الدفع وحجز الوحدة بنجاح', 'Payment Confirmed & Unit Booked')
@@ -1051,13 +1054,13 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 leading-relaxed">
                 {receiptData.status === 'pending_verification'
                   ? t(
-                      'تم حفظ العملية وإثبات التحويل في قاعدة البيانات. سيتم مراجعة التحويل وتأكيد الحجز وفك قفل بيانات المالك فور التحقق، ويمكنك متابعة الحالة في «عقودي ومعاملاتي».',
-                      'Your transfer proof is saved. Contact details unlock once the transfer is verified.'
-                    )
+                    'تم حفظ العملية وإثبات التحويل في قاعدة البيانات. سيتم مراجعة التحويل وتأكيد الحجز وفك قفل بيانات المالك فور التحقق، ويمكنك متابعة الحالة في «عقودي ومعاملاتي».',
+                    'Your transfer proof is saved. Contact details unlock once the transfer is verified.'
+                  )
                   : t(
-                      'تم إرسال طلب الحجز المبدئي للمالك وحفظه برقم مرجعي في سجل معاملاتك. يمكنك متابعة الرد وإتمام الدفع من «عقودي ومعاملاتي».',
-                      'Your preliminary booking request has been logged. Track landlord response in My Contracts.'
-                    )}
+                    'تم إرسال طلب الحجز المبدئي للمالك وحفظه برقم مرجعي في سجل معاملاتك. يمكنك متابعة الرد وإتمام الدفع من «عقودي ومعاملاتي».',
+                    'Your preliminary booking request has been logged. Track landlord response in My Contracts.'
+                  )}
               </div>
             )}
 
@@ -1100,9 +1103,8 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
               <div className="flex justify-between">
                 <span className="text-slate-500">{t('حالة العملية', 'Transaction Status')}</span>
                 <span
-                  className={`font-bold ${
-                    receiptData.status === 'confirmed' ? 'text-emerald-700' : 'text-amber-700'
-                  }`}
+                  className={`font-bold ${receiptData.status === 'confirmed' ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
                 >
                   {statusLabel(receiptData.status)}
                 </span>
@@ -1199,11 +1201,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRentalUnitChange('month')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                          activeRentalUnit === 'month'
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-200'
-                        }`}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${activeRentalUnit === 'month'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200'
+                          }`}
                       >
                         {rentalUnitLabel('month')} ({formatNumber(apartment.monthlyRentEgp)} {t('ج.م', 'EGP')})
                       </button>
@@ -1212,11 +1213,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRentalUnitChange('day')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                            activeRentalUnit === 'day'
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-200'
-                          }`}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${activeRentalUnit === 'day'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200'
+                            }`}
                         >
                           {rentalUnitLabel('day')} ({formatNumber(apartment.dailyRateEgp)} {t('ج.م', 'EGP')})
                         </button>
@@ -1226,11 +1226,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleRentalUnitChange('student_bed')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                            activeRentalUnit === 'student_bed'
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-200'
-                          }`}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${activeRentalUnit === 'student_bed'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200'
+                            }`}
                         >
                           {rentalUnitLabel('student_bed')} ({formatNumber(apartment.studentPricePerBedEgp)} {t('ج.م', 'EGP')})
                         </button>
@@ -1299,85 +1298,116 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
               </div>
             )}
 
-            {/* 2. Clean Payment Summary Card (No multi-month multiplication, 100% Admin-Dynamic Rate) */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 text-xs shadow-2xs">
-              <div className="flex items-center justify-between text-slate-600">
-                <span>
-                  {activeRentalUnit === 'day'
-                    ? t('قيمة الليلة الفندقية (أساس الشهر/الإقامة)', 'Nightly Room Rate')
-                    : activeRentalUnit === 'student_bed'
-                      ? t('قيمة الإيجار الشهري للسراير المختارة', 'Monthly Rent (Selected Beds)')
-                      : t('قيمة الإيجار الشهري', 'Monthly Rent')}
-                </span>
-                <span className="font-mono font-bold text-slate-900">
+            {/* 2. Clear Double-Sided Commission Payment Breakdown */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 text-xs shadow-sm">
+              {/* Row 1: Monthly Rent + 1st month clarification + lease duration */}
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="font-bold text-slate-900 block">
+                    {activeRentalUnit === 'day'
+                      ? t('قيمة الليلة الفندقية (أساس الحجز)', 'Nightly Room Rate')
+                      : activeRentalUnit === 'student_bed'
+                        ? t('قيمة الإيجار الشهري للسراير المختارة', 'Monthly Rent (Selected Beds)')
+                        : t('قيمة الإيجار الشهري', 'Monthly Rent')}
+                  </span>
+                  <span className="text-[11px] text-slate-500 block mt-0.5">
+                    {activeRentalUnit === 'day'
+                      ? t(
+                          `الدفع الأونلاين يخص تأكيد الليلة الأولى فقط (المدة المختارة: ${durationSummaryLabel})`,
+                          `Online payment confirms the 1st night only (Selected stay: ${durationSummaryLabel})`
+                        )
+                      : t(
+                          `الدفع الأونلاين يخص تأكيد الشهر الأول فقط · مدة العقد المختارة: ${durationSummaryLabel}`,
+                          `Online payment confirms 1st month only · Selected lease duration: ${durationSummaryLabel}`
+                        )}
+                  </span>
+                </div>
+                <span className="font-mono text-sm font-extrabold text-slate-900 shrink-0">
                   {formatNumber(unitPriceEgp)} {t('ج.م', 'EGP')}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-slate-600">
-                <span>
-                  {activeRentalUnit === 'day'
-                    ? t('مدة الإقامة المختارة', 'Selected Stay Duration')
-                    : t('عدد الشهور المختارة', 'Selected Lease Months')}
-                </span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {durationSummaryLabel}
+              {/* Row 2: Tenant Platform Service Fee (R%) */}
+              <div className="flex items-start justify-between gap-3 pt-2.5 border-t border-slate-100">
+                <div>
+                  <span className="font-semibold text-slate-800 block">
+                    {t(
+                      `رسوم خدمة المنصة على المستأجر (${formatNumber(ratePct)}%)`,
+                      `Tenant Platform Service Fee (${formatNumber(ratePct)}%)`
+                    )}
+                  </span>
+                  <span className="text-[11px] text-slate-500 block mt-0.5">
+                    {t(
+                      'غير مستردة بعد إتمام الحجز وتغطي توثيق العقد وحماية الدفع',
+                      'Non-refundable after booking confirmation; covers contract & escrow protection'
+                    )}
+                  </span>
+                </div>
+                <span className="font-mono font-bold text-slate-900 shrink-0">
+                  + {formatNumber(tenantFeeEgp)} {t('ج.م', 'EGP')}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-slate-600 pt-2 border-t border-slate-100">
+              {/* Row 3: Landlord Advance / Earnest Deposit (R%) */}
+              <div className="flex items-start justify-between gap-3 pt-2 border-t border-slate-100">
                 <div>
-                  <span className="font-semibold text-slate-800">
+                  <span className="font-semibold text-slate-800 block">
                     {t(
-                      `نسبة العمولة/المقدم المعتمدة من الإدارة (${formatNumber(ratePct)}%)`,
-                      `Admin-Configured Rate (${formatNumber(ratePct)}%)`
+                      `مقدم إيجار يُخصم من مستحقات المالك (${formatNumber(ratePct)}%)`,
+                      `1st-Month Advance Deducted from Landlord (${formatNumber(ratePct)}%)`
                     )}
                   </span>
-                  <span className="block text-[10px] text-slate-500">
-                    {activeRentalUnit === 'day'
-                      ? t('تُحتسب من قيمة الليلة الأولى فقط', 'Calculated on the 1st night only')
-                      : t('تُحتسب وتُخصم من إيجار الشهر الأول فقط', 'Calculated & deducted from 1st month only')}
+                  <span className="text-[11px] text-slate-500 block mt-0.5">
+                    {t(
+                      'يُدفع أونلاين كعربون جدية حجز ويُخصم مباشرة من إيجار الشهر الأول',
+                      'Paid online as earnest deposit and deducted directly from 1st month rent'
+                    )}
                   </span>
                 </div>
-                <span className="font-mono font-bold text-blue-700 shrink-0">
+                <span className="font-mono font-bold text-slate-900 shrink-0">
+                  + {formatNumber(landlordFeeEgp)} {t('ج.م', 'EGP')}
+                </span>
+              </div>
+
+              {/* Row 4: Prominent Total Payable Online Now (2R%) */}
+              <div className="flex items-center justify-between gap-3 bg-blue-700 text-white px-4 py-3.5 rounded-xl shadow-xs">
+                <div>
+                  <span className="text-sm font-extrabold block">
+                    {t(
+                      `إجمالي المستحق دفعه أونلاين الآن (${formatNumber(onlineDueRatePct)}%)`,
+                      `Total Payable Online Now (${formatNumber(onlineDueRatePct)}%)`
+                    )}
+                  </span>
+                  <span className="text-[11px] text-blue-100 block mt-0.5">
+                    {t(
+                      `${formatNumber(ratePct)}% رسوم مستأجر + ${formatNumber(ratePct)}% مقدم إيجار من حصة المالك`,
+                      `${formatNumber(ratePct)}% tenant fee + ${formatNumber(ratePct)}% landlord advance`
+                    )}
+                  </span>
+                </div>
+                <span className="font-mono text-xl font-black tracking-tight shrink-0">
                   {formatNumber(onlineDueTotalEgp)} {t('ج.م', 'EGP')}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between text-slate-600">
+              {/* Row 5: Remaining Due to Landlord at Handover (100% - R%) */}
+              <div className="flex items-start justify-between gap-3 bg-emerald-50 border border-emerald-200 px-3.5 py-3 rounded-xl">
                 <div>
-                  <span className="font-semibold text-slate-800">
-                    {t('المتبقي للمالك عند المقابلة والاستلام', 'Due to Landlord on Handover')}
-                  </span>
-                  <span className="block text-[10px] text-slate-500">
+                  <span className="font-bold text-emerald-950 block">
                     {t(
-                      `المتبقي من الشهر الأول (${formatNumber(remainingPct)}%) بعد خصم نسبة الـ ${formatNumber(ratePct)}%`,
-                      `Remaining from 1st month (${formatNumber(remainingPct)}%) after ${formatNumber(ratePct)}% deduction`
+                      `المتبقي للمالك عند المقابلة والاستلام (${formatNumber(remainingPct)}%)`,
+                      `Remaining Due to Landlord at Handover (${formatNumber(remainingPct)}%)`
+                    )}
+                  </span>
+                  <span className="text-[11px] text-emerald-800 block mt-0.5 leading-relaxed">
+                    {t(
+                      `لا تدفع بقية الشهر الأول إلا عند المعاينة واستلام المفتاح (${formatNumber(unitPriceEgp)} - ${formatNumber(landlordFeeEgp)} = ${formatNumber(remainingOnHandoverEgp)} ج.م) لضمان حق الطرفين.`,
+                      `Pay the remaining ${formatNumber(remainingPct)}% (${formatNumber(remainingOnHandoverEgp)} EGP) only upon inspection & key handover.`
                     )}
                   </span>
                 </div>
-                <span className="font-mono font-bold text-emerald-700 shrink-0">
+                <span className="font-mono text-sm font-extrabold text-emerald-800 shrink-0">
                   {formatNumber(remainingOnHandoverEgp)} {t('ج.م', 'EGP')}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 bg-blue-50/70 -mx-1 px-3 py-2.5 rounded-xl">
-                <div>
-                  <span className="text-sm font-bold text-slate-900 block">
-                    {t(
-                      `المستحق دفعه أونلاين الآن (${formatNumber(ratePct)}% من الشهر الأول)`,
-                      `Due Online Now (${formatNumber(ratePct)}% of 1st Month)`
-                    )}
-                  </span>
-                  <span className="text-[11px] text-slate-500">
-                    {t(
-                      `يمثل نسبة المنصة/مقدم الشهر الأول بناءً على إعدادات لوحة الأدمن (${formatNumber(ratePct)}%)`,
-                      `Platform commission/1st-month advance based on Admin setting (${formatNumber(ratePct)}%)`
-                    )}
-                  </span>
-                </div>
-                <span className="font-mono text-lg font-extrabold text-blue-700 shrink-0">
-                  {formatNumber(onlineDueTotalEgp)} {t('ج.م', 'EGP')}
                 </span>
               </div>
             </div>
@@ -1403,13 +1433,13 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
               </div>
             )}
 
-            {/* 3. Honest Payment / Booking Channels */}
+            {/* 3. High-Contrast Payment / Booking Channels */}
             <div className="space-y-3">
-              <label className="block text-xs font-bold text-slate-800">
-                {t('اختر طريقة الإتمام المتاحة', 'Select Available Checkout Method')}
+              <label className="block text-xs font-extrabold text-slate-900">
+                {t('اختر طريقة الدفع أو إتمام الحجز', 'Select Payment or Booking Method')}
               </label>
 
-              <div className={`grid grid-cols-1 ${hasLivePaymob ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-2`}>
+              <div className={`grid grid-cols-1 ${hasLivePaymob ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'} gap-2.5`}>
                 {hasLivePaymob && (
                   <button
                     type="button"
@@ -1418,18 +1448,22 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                       setGatewayPaymentRef(null);
                       setErrorMsg(null);
                     }}
-                    className={`p-3 rounded-xl border text-start transition-all flex flex-col gap-1 ${
+                    className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
                       checkoutMode === 'paymob_live'
-                        ? 'bg-blue-50 border-blue-700 ring-2 ring-blue-600/20'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
+                        ? 'bg-blue-50 border-blue-700 ring-2 ring-blue-600/25 shadow-sm'
+                        : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <CreditCard className="w-4 h-4 text-blue-600" />
-                      {checkoutMode === 'paymob_live' && <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" />}
+                    <div className="flex items-center justify-between w-full">
+                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-100 text-blue-700">
+                        <CreditCard className="w-4 h-4" />
+                      </span>
+                      {checkoutMode === 'paymob_live' && <CheckCircle2 className="w-4 h-4 text-blue-700" />}
                     </div>
-                    <span className="text-xs font-bold text-slate-900">{t('بوابة Paymob المباشرة', 'Live Paymob')}</span>
-                    <span className="text-[10px] text-slate-500">{t('بطاقة · محفظة · فوري', 'Card · Wallet · Fawry')}</span>
+                    <div>
+                      <span className="text-xs font-extrabold text-slate-900 block">{t('بوابة Paymob المباشرة', 'Live Paymob')}</span>
+                      <span className="text-[11px] text-slate-600 block mt-0.5">{t('بطاقة · محفظة · فوري', 'Card · Wallet · Fawry')}</span>
+                    </div>
                   </button>
                 )}
 
@@ -1439,18 +1473,22 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                     setCheckoutMode('manual_transfer');
                     setErrorMsg(null);
                   }}
-                  className={`p-3 rounded-xl border text-start transition-all flex flex-col gap-1 ${
+                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
                     checkoutMode === 'manual_transfer'
-                      ? 'bg-blue-50 border-blue-700 ring-2 ring-blue-600/20'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
+                      ? 'bg-emerald-50 border-emerald-700 ring-2 ring-emerald-600/25 shadow-sm'
+                      : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <Receipt className="w-4 h-4 text-emerald-600" />
-                    {checkoutMode === 'manual_transfer' && <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" />}
+                  <div className="flex items-center justify-between w-full">
+                    <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700">
+                      <Receipt className="w-4 h-4" />
+                    </span>
+                    {checkoutMode === 'manual_transfer' && <CheckCircle2 className="w-4 h-4 text-emerald-700" />}
                   </div>
-                  <span className="text-xs font-bold text-slate-900">{t('تحويل مع إرفاق الإثبات', 'Transfer + Proof')}</span>
-                  <span className="text-[10px] text-slate-500">{t('InstaPay أو محفظة كاش', 'InstaPay / Cash Wallet')}</span>
+                  <div>
+                    <span className="text-xs font-extrabold text-slate-900 block">{t('تحويل InstaPay / محفظة', 'InstaPay / Wallet Transfer')}</span>
+                    <span className="text-[11px] text-slate-600 block mt-0.5">{t('تحويل يدوي + إرفاق الإثبات', 'Manual transfer + proof')}</span>
+                  </div>
                 </button>
 
                 <button
@@ -1459,20 +1497,24 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                     setCheckoutMode('wallet_balance');
                     setErrorMsg(null);
                   }}
-                  className={`p-3 rounded-xl border text-start transition-all flex flex-col gap-1 ${
+                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
                     checkoutMode === 'wallet_balance'
-                      ? 'bg-blue-50 border-blue-700 ring-2 ring-blue-600/20'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
+                      ? 'bg-indigo-50 border-indigo-700 ring-2 ring-indigo-600/25 shadow-sm'
+                      : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <Wallet className="w-4 h-4 text-indigo-600" />
-                    {checkoutMode === 'wallet_balance' && <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" />}
+                  <div className="flex items-center justify-between w-full">
+                    <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700">
+                      <Wallet className="w-4 h-4" />
+                    </span>
+                    {checkoutMode === 'wallet_balance' && <CheckCircle2 className="w-4 h-4 text-indigo-700" />}
                   </div>
-                  <span className="text-xs font-bold text-slate-900">{t('رصيد المحفظة', 'Wallet Balance')}</span>
-                  <span className="text-[10px] text-slate-500 font-mono">
-                    {formatNumber(tenantWallet?.balanceEgp ?? 0)} {t('ج.م', 'EGP')}
-                  </span>
+                  <div>
+                    <span className="text-xs font-extrabold text-slate-900 block">{t('رصيد المحفظة', 'Wallet Balance')}</span>
+                    <span className="text-[11px] text-slate-700 font-mono font-bold block mt-0.5">
+                      {formatNumber(tenantWallet?.balanceEgp ?? 0)} {t('ج.م', 'EGP')}
+                    </span>
+                  </div>
                 </button>
 
                 <button
@@ -1481,18 +1523,30 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                     setCheckoutMode('booking_request');
                     setErrorMsg(null);
                   }}
-                  className={`p-3 rounded-xl border text-start transition-all flex flex-col gap-1 ${
+                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
                     checkoutMode === 'booking_request'
-                      ? 'bg-blue-50 border-blue-700 ring-2 ring-blue-600/20'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
+                      ? 'bg-slate-900 border-slate-900 ring-2 ring-slate-900/20 shadow-sm text-white'
+                      : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70 text-slate-900'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <FileCheck2 className="w-4 h-4 text-slate-600" />
-                    {checkoutMode === 'booking_request' && <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" />}
+                  <div className="flex items-center justify-between w-full">
+                    <span
+                      className={`inline-flex items-center justify-center w-8 h-8 rounded-lg ${
+                        checkoutMode === 'booking_request' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      <FileCheck2 className="w-4 h-4" />
+                    </span>
+                    {checkoutMode === 'booking_request' && <CheckCircle2 className="w-4 h-4 text-white" />}
                   </div>
-                  <span className="text-xs font-bold text-slate-900">{t('طلب حجز مبدئي', 'Booking Request')}</span>
-                  <span className="text-[10px] text-slate-500">{t('تأكيد المالك قبل الدفع', 'Confirm before paying')}</span>
+                  <div>
+                    <span className={`text-xs font-extrabold block ${checkoutMode === 'booking_request' ? 'text-white' : 'text-slate-900'}`}>
+                      {t('طلب حجز مبدئي', 'Booking Request')}
+                    </span>
+                    <span className={`text-[11px] block mt-0.5 ${checkoutMode === 'booking_request' ? 'text-slate-300' : 'text-slate-600'}`}>
+                      {t('تأكيد المالك قبل الدفع', 'Confirm before paying')}
+                    </span>
+                  </div>
                 </button>
               </div>
 
@@ -1507,11 +1561,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                           setPaymobMethod('card_meeza');
                           setGatewayPaymentRef(null);
                         }}
-                        className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${
-                          paymobMethod === 'card_meeza'
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-200'
-                        }`}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${paymobMethod === 'card_meeza'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200'
+                          }`}
                       >
                         <CreditCard className="w-3.5 h-3.5" />
                         <span>{t('بطاقة / ميزة', 'Card')}</span>
@@ -1524,11 +1577,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                           setPaymobMethod('mobile_wallet');
                           setGatewayPaymentRef(null);
                         }}
-                        className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${
-                          paymobMethod === 'mobile_wallet'
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-200'
-                        }`}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${paymobMethod === 'mobile_wallet'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200'
+                          }`}
                       >
                         <Smartphone className="w-3.5 h-3.5" />
                         <span>{t('محفظة ذكية', 'Wallet')}</span>
@@ -1541,11 +1593,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                           setPaymobMethod('fawry');
                           setGatewayPaymentRef(null);
                         }}
-                        className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${
-                          paymobMethod === 'fawry'
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-200'
-                        }`}
+                        className={`py-2 px-3 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${paymobMethod === 'fawry'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200'
+                          }`}
                       >
                         <Receipt className="w-3.5 h-3.5" />
                         <span>Fawry</span>
@@ -1564,6 +1615,8 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                     userName={currentUser?.displayName}
                     apartmentId={apartment.id}
                     apartmentTitle={apartment.title}
+                    rentalUnit={activeRentalUnit}
+                    bedsBooked={effectiveBedsBooked}
                     onReferenceReady={(ref, _m, isLive) => {
                       if (isLive) {
                         setGatewayPaymentRef(ref);
@@ -1601,22 +1654,20 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setManualChannel('instapay')}
-                        className={`px-2.5 py-1 rounded-md font-bold transition-colors ${
-                          manualChannel === 'instapay'
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-slate-600 hover:bg-slate-100'
-                        }`}
+                        className={`px-2.5 py-1 rounded-md font-bold transition-colors ${manualChannel === 'instapay'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                          }`}
                       >
                         InstaPay
                       </button>
                       <button
                         type="button"
                         onClick={() => setManualChannel('mobile_wallet')}
-                        className={`px-2.5 py-1 rounded-md font-bold transition-colors ${
-                          manualChannel === 'mobile_wallet'
-                            ? 'bg-rose-600 text-white'
-                            : 'text-slate-600 hover:bg-slate-100'
-                        }`}
+                        className={`px-2.5 py-1 rounded-md font-bold transition-colors ${manualChannel === 'mobile_wallet'
+                          ? 'bg-rose-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                          }`}
                       >
                         {t('محفظة كاش', 'Cash Wallet')}
                       </button>
@@ -1740,9 +1791,9 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                       {processing
                         ? t('جاري تسجيل المعاملة...', 'Recording Transaction...')
                         : t(
-                            `تسجيل التحويل وإرسال الإثبات للمراجعة (${formatNumber(onlineDueTotalEgp)} ج.م)`,
-                            `Submit Transfer & Proof for Review (${formatNumber(onlineDueTotalEgp)} EGP)`
-                          )}
+                          `تسجيل التحويل وإرسال الإثبات للمراجعة (${formatNumber(onlineDueTotalEgp)} ج.م)`,
+                          `Submit Transfer & Proof for Review (${formatNumber(onlineDueTotalEgp)} EGP)`
+                        )}
                     </span>
                   </button>
                 </div>
@@ -1789,9 +1840,9 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                       {processing
                         ? t('جاري تنفيذ الدفع...', 'Processing Payment...')
                         : t(
-                            `تأكيد الدفع من المحفظة (${formatNumber(onlineDueTotalEgp)} ج.م)`,
-                            `Pay from Wallet (${formatNumber(onlineDueTotalEgp)} EGP)`
-                          )}
+                          `تأكيد الدفع من المحفظة (${formatNumber(onlineDueTotalEgp)} ج.م)`,
+                          `Pay from Wallet (${formatNumber(onlineDueTotalEgp)} EGP)`
+                        )}
                     </span>
                   </button>
                 </div>

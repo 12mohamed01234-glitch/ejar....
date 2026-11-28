@@ -62,6 +62,7 @@ import {
 } from '../lib/validation';
 import { useI18n } from '../lib/i18n';
 import { ApartmentImage } from './ApartmentImage';
+import { ElectronicContractModal } from './ElectronicContractModal';
 import {
   fetchSupabaseLandlordPayments,
   fetchSupabaseUserPayments,
@@ -149,6 +150,10 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
   } = useI18n();
 
   const [subTab, setSubTab] = useState<ContractsSubTab>('notifications');
+  const [activeContractModal, setActiveContractModal] = useState<{
+    booking: BookingRecord;
+    role: 'tenant' | 'landlord';
+  } | null>(null);
   const [notifFilter, setNotifFilter] = useState<'all' | NotificationStatusType>('all');
 
   // Tenant KYC Form State
@@ -1403,6 +1408,14 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                         )}
                         <button
                           type="button"
+                          onClick={() => setActiveContractModal({ booking: bk, role: 'tenant' })}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-bold text-blue-800 rounded-lg whitespace-nowrap"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>{t('العقد الإلكتروني / PDF', 'E-Contract / PDF')}</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => onOpenReviewModal(bk)}
                           className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-800 rounded-lg whitespace-nowrap"
                         >
@@ -2042,9 +2055,19 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                             {lb.paymentReference} · {lb.status}
                           </span>
                         </div>
-                        <span className="font-mono tabular-nums font-bold text-emerald-700">
-                          +{formatNumber(lb.landlordNetEgp)} {t('ج.م', 'EGP')}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono tabular-nums font-bold text-emerald-700">
+                            +{formatNumber(lb.landlordNetEgp)} {t('ج.م', 'EGP')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveContractModal({ booking: lb, role: 'landlord' })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[11px] font-bold text-blue-800 rounded-lg whitespace-nowrap"
+                          >
+                            <FileText className="w-3 h-3" />
+                            <span>{t('العقد الإلكتروني / PDF', 'E-Contract / PDF')}</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                 </div>
@@ -2840,6 +2863,27 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
             </div>
           </aside>
         </div>
+      )}
+
+      {activeContractModal && currentUser && (
+        <ElectronicContractModal
+          booking={activeContractModal.booking}
+          apartment={
+            [...myApartments, ...availableApartments].find(
+              (a) => a.id === activeContractModal.booking.apartmentId
+            ) ?? null
+          }
+          currentUserId={currentUser.uid}
+          currentUserName={
+            currentUser.displayName ||
+            currentUser.email?.split('@')[0] ||
+            t('مستخدم إيجار', 'Ejar User')
+          }
+          currentUserPhone={undefined}
+          currentUserNationalId={undefined}
+          userRoleInBooking={activeContractModal.role}
+          onClose={() => setActiveContractModal(null)}
+        />
       )}
     </div>
   );

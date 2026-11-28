@@ -168,8 +168,8 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
       apartment.category === 'hotel_room' && apartment.dailyRateEgp > 0
         ? 'day'
         : apartment.category === 'student_housing' &&
-            apartment.studentBedsCount > 0 &&
-            apartment.studentPricePerBedEgp > 0
+          apartment.studentBedsCount > 0 &&
+          apartment.studentPricePerBedEgp > 0
           ? 'student_bed'
           : 'month';
     setCalcRentalUnit(nextUnit);
@@ -201,7 +201,7 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
       (matchingTenantBooking.status === 'escrow_paid' ||
         matchingTenantBooking.status === 'completed' ||
         Boolean(matchingTenantBooking.paymentReference))) ||
-      (currentUserUid && currentUserUid === apartment.ownerId)
+    (currentUserUid && currentUserUid === apartment.ownerId)
   );
   const unlockedContact = resolveUnlockedApartmentContact(apartment, isBookedByCurrentUser);
 
@@ -262,10 +262,13 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
       : parsedMaintenancePerCycle
     : 0;
 
-  /* ===== معادلة الحساب الديناميكية المرتبطة بإعدادات لوحة الأدمن ===== */
+  /* ===== معادلة العمولة المزدوجة الديناميكية المرتبطة بإعدادات لوحة الأدمن ===== */
   const escrowPricing = computeEjarEscrowPricing(calcUnitRateEgp, effectiveCommissionRatePct);
   const ratePct = escrowPricing.commissionRatePct;
+  const onlineDueRatePct = escrowPricing.onlineDueRatePct;
   const remainingPct = escrowPricing.remainingRatePct;
+  const tenantFeeEgp = escrowPricing.tenantCommissionEgp;
+  const landlordFeeEgp = escrowPricing.landlordCommissionEgp;
   const earnestDepositEgp = escrowPricing.onlineDueTotalEgp;
   const remainingOnHandoverEgp = escrowPricing.remainingFirstMonthEgp;
 
@@ -324,11 +327,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                 'تلقي إشعار عند انخفاض السعر اليومي أو الشهري لهذه الوحدة',
                 'Notify me if daily or monthly rent drops'
               )}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                isPriceAlertEnabled
-                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${isPriceAlertEnabled
+                ? 'bg-amber-50 border-amber-300 text-amber-800'
+                : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                }`}
             >
               {isPriceAlertEnabled ? (
                 <BellRing className="w-3.5 h-3.5 text-amber-600" />
@@ -348,16 +350,14 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
               disabled={togglingFavorite}
               onClick={() => onToggleFavorite(apartment)}
               aria-label={t('حفظ في المفضلة', 'Save to Favorites')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                isFavorite
-                  ? 'bg-rose-50 border-rose-200 text-rose-700'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${isFavorite
+                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
             >
               <Heart
-                className={`w-3.5 h-3.5 ${
-                  isFavorite ? 'fill-rose-600 text-rose-600' : 'text-slate-500'
-                }`}
+                className={`w-3.5 h-3.5 ${isFavorite ? 'fill-rose-600 text-rose-600' : 'text-slate-500'
+                  }`}
               />
               <span className="hidden sm:inline">
                 {isFavorite ? t('محفوظة', 'Saved') : t('المفضلة', 'Save')}
@@ -383,11 +383,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMediaMode('photo')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    mediaMode === 'photo'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${mediaMode === 'photo'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
                   <span>{t('الصور المعمارية', 'Unit Photos')}</span>
@@ -396,11 +395,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setMediaMode('360')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      mediaMode === '360'
-                        ? 'bg-blue-700 text-white'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${mediaMode === '360'
+                      ? 'bg-blue-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
                   >
                     <Compass className="w-3.5 h-3.5" />
                     <span>{t('جولة افتراضية 360°', '360° Virtual Tour')}</span>
@@ -500,11 +498,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                       key={idx}
                       type="button"
                       onClick={() => setActivePhotoIdx(idx)}
-                      className={`relative w-20 sm:w-24 aspect-[16/10] rounded-xl overflow-hidden shrink-0 border-2 transition-all ${
-                        activePhotoIdx === idx
-                          ? 'border-blue-600 ring-2 ring-blue-500/30 scale-102 shadow-xs'
-                          : 'border-slate-200 opacity-60 hover:opacity-100'
-                      }`}
+                      className={`relative w-20 sm:w-24 aspect-[16/10] rounded-xl overflow-hidden shrink-0 border-2 transition-all ${activePhotoIdx === idx
+                        ? 'border-blue-600 ring-2 ring-blue-500/30 scale-102 shadow-xs'
+                        : 'border-slate-200 opacity-60 hover:opacity-100'
+                        }`}
                     >
                       <img
                         src={photoUrl}
@@ -565,11 +562,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
 
               {/* Address & Contact Privacy Policy Card (Requirement 6) */}
               <div
-                className={`p-4 rounded-2xl border transition-all ${
-                  isBookedByCurrentUser
-                    ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
-                    : 'bg-slate-50 border-slate-200 text-slate-800'
-                }`}
+                className={`p-4 rounded-2xl border transition-all ${isBookedByCurrentUser
+                  ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+                  : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <div className="flex items-center gap-2.5">
@@ -599,11 +595,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                   </div>
 
                   <span
-                    className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border ${
-                      isBookedByCurrentUser
-                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                        : 'bg-slate-200/80 text-slate-700 border-slate-300'
-                    }`}
+                    className={`text-[10px] font-mono font-bold px-2.5 py-1 rounded-full border ${isBookedByCurrentUser
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-slate-200/80 text-slate-700 border-slate-300'
+                      }`}
                   >
                     {isBookedByCurrentUser ? t('حجز رسمي نشط', 'CONFIRMED BOOKING') : t('محمي ومحجوب', 'PROTECTED')}
                   </span>
@@ -676,11 +671,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                     {t('وصف الوحدة والمواصفات التشغيلية', 'Unit Description & Specifications')}
                   </h3>
                   <span
-                    className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                      apartment.verificationStatus === 'verified'
-                        ? 'text-emerald-700'
-                        : 'text-amber-700'
-                    }`}
+                    className={`inline-flex items-center gap-1 text-xs font-semibold ${apartment.verificationStatus === 'verified'
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
+                      }`}
                   >
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                     <span>
@@ -1083,11 +1077,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleCalcModeSwitch('month')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
-                            activeCalcRentalUnit === 'month'
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                          }`}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${activeCalcRentalUnit === 'month'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
                         >
                           {t('شهري', 'Monthly')}
                         </button>
@@ -1095,11 +1088,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleCalcModeSwitch('day')}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
-                              activeCalcRentalUnit === 'day'
-                                ? 'bg-slate-900 text-white border-slate-900'
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                            }`}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${activeCalcRentalUnit === 'day'
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
                           >
                             {t('يومي', 'Daily')}
                           </button>
@@ -1108,11 +1100,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleCalcModeSwitch('student_bed')}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
-                              activeCalcRentalUnit === 'student_bed'
-                                ? 'bg-slate-900 text-white border-slate-900'
-                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                            }`}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${activeCalcRentalUnit === 'student_bed'
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
                           >
                             {t('بالسرير', 'Per Bed')}
                           </button>
@@ -1162,11 +1153,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                             key={preset}
                             type="button"
                             onClick={() => setCalcDuration(preset)}
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold border transition-colors ${
-                              safeDuration === preset
-                                ? 'bg-blue-700 text-white border-blue-700'
-                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                            }`}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-bold border transition-colors ${safeDuration === preset
+                              ? 'bg-blue-700 text-white border-blue-700'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                              }`}
                           >
                             {formatNumber(preset)}{' '}
                             {activeCalcRentalUnit === 'day' ? t('ي', 'd') : t('ش', 'm')}
@@ -1241,11 +1231,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                           key={opt.val}
                           type="button"
                           onClick={() => setDepositMultiplier(opt.val)}
-                          className={`py-1 px-1 rounded-md text-[10px] font-bold transition-colors whitespace-nowrap ${
-                            depositMultiplier === opt.val
-                              ? 'bg-blue-700 text-white shadow-2xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
+                          className={`py-1 px-1 rounded-md text-[10px] font-bold transition-colors whitespace-nowrap ${depositMultiplier === opt.val
+                            ? 'bg-blue-700 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                            }`}
                         >
                           {opt.label}
                         </button>
@@ -1450,8 +1439,8 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                     <div className="bg-blue-50 p-2 rounded-lg border border-blue-200">
                       <span className="text-[10px] text-blue-700 font-bold block">
                         {t(
-                          `المستحق أونلاين الآن (${formatNumber(ratePct)}% من الشهر الأول)`,
-                          `Due Online Now (${formatNumber(ratePct)}% 1st Month)`
+                          `المستحق أونلاين الآن (${formatNumber(onlineDueRatePct)}% = ${formatNumber(ratePct)}% مستأجر + ${formatNumber(ratePct)}% مالك)`,
+                          `Due Online Now (${formatNumber(onlineDueRatePct)}% = ${formatNumber(ratePct)}% + ${formatNumber(ratePct)}%)`
                         )}
                       </span>
                       <span className="font-mono tabular-nums font-bold text-blue-700 block">
@@ -1459,8 +1448,8 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                       </span>
                       <span className="text-[9px] text-slate-500 block mt-0.5">
                         {t(
-                          `يُحتسب ويُخصم من الشهر الأول فقط`,
-                          `Calculated & deducted from 1st month only`
+                          `رسوم المنصة (${formatCalcCurrency(tenantFeeEgp)}) + عربون من الشهر الأول (${formatCalcCurrency(landlordFeeEgp)})`,
+                          `Platform fee (${formatCalcCurrency(tenantFeeEgp)}) + 1st-mo advance (${formatCalcCurrency(landlordFeeEgp)})`
                         )}
                       </span>
                     </div>
@@ -1477,8 +1466,8 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                       </span>
                       <span className="text-[9px] text-slate-500 block mt-0.5">
                         {t(
-                          `بعد خصم نسبة الـ ${formatNumber(ratePct)}% من إيجار الشهر الأول (${formatCalcCurrency(calcUnitRateEgp)} - ${formatCalcCurrency(earnestDepositEgp)})`,
-                          `1st month rent minus ${formatNumber(ratePct)}% deduction (${formatCalcCurrency(calcUnitRateEgp)} - ${formatCalcCurrency(earnestDepositEgp)})`
+                          `بعد خصم مقدم الـ ${formatNumber(ratePct)}% من إيجار الشهر الأول (${formatCalcCurrency(calcUnitRateEgp)} - ${formatCalcCurrency(landlordFeeEgp)})`,
+                          `1st month rent minus ${formatNumber(ratePct)}% advance (${formatCalcCurrency(calcUnitRateEgp)} - ${formatCalcCurrency(landlordFeeEgp)})`
                         )}
                       </span>
                     </div>
@@ -1502,11 +1491,10 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                     type="button"
                     disabled={togglingFavorite}
                     onClick={() => onTogglePriceAlert(apartment)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                      isPriceAlertEnabled
-                        ? 'bg-amber-50 border-amber-300 text-amber-800'
-                        : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${isPriceAlertEnabled
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                      }`}
                   >
                     {isPriceAlertEnabled ? t('مُفعّل', 'Active') : t('تفعيل', 'Enable')}
                   </button>
@@ -1566,13 +1554,13 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                       <span>
                         {isBookedByCurrentUser
                           ? t(
-                              'محادثة المالك (مفتوحة ومراقبة بالذكاء الاصطناعي)',
-                              'Chat with Landlord (AI-Monitored & Unlocked)'
-                            )
+                            'محادثة المالك (مفتوحة ومراقبة بالذكاء الاصطناعي)',
+                            'Chat with Landlord (AI-Monitored & Unlocked)'
+                          )
                           : t(
-                              '🔒 ادفع لفتح الشات مع المالك (بوابة الدفع / المحفظة)',
-                              '🔒 Pay to Unlock Chat with Landlord (Gateway / Wallet)'
-                            )}
+                            '🔒 ادفع لفتح الشات مع المالك (بوابة الدفع / المحفظة)',
+                            '🔒 Pay to Unlock Chat with Landlord (Gateway / Wallet)'
+                          )}
                       </span>
                     </button>
                   )}

@@ -34,6 +34,8 @@ interface PaymobGatewayBoxProps {
   userPhone?: string | null;
   apartmentId?: string;
   apartmentTitle?: string;
+  rentalUnit?: 'month' | 'day' | 'student_bed';
+  bedsBooked?: number;
   onReferenceReady?: (ref: string, method: GatewayPaymentMethod, isLivePaymob: boolean) => void;
 }
 
@@ -49,6 +51,8 @@ export const PaymobGatewayBox: React.FC<PaymobGatewayBoxProps> = ({
   userPhone,
   apartmentId,
   apartmentTitle,
+  rentalUnit,
+  bedsBooked,
   onReferenceReady,
 }) => {
   const { t, formatNumber } = useI18n();
@@ -111,6 +115,8 @@ export const PaymobGatewayBox: React.FC<PaymobGatewayBoxProps> = ({
         userPhone: userPhone || undefined,
         apartmentId,
         apartmentTitle,
+        rentalUnit,
+        bedsBooked,
       });
 
       if (resp.error) {
