@@ -406,6 +406,44 @@ export async function inspectSelfieDataUrlQuality(dataUrl: string): Promise<Imag
   }
 }
 
+export async function computeCameraMotionDelta(frameA: string, frameB: string): Promise<number> {
+  if (typeof document === 'undefined' || !frameA || !frameB) return 0;
+  try {
+    const loadSmallLuma = async (src: string): Promise<Float32Array> => {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('frame_decode_failed'));
+        el.src = src;
+      });
+      const w = 48;
+      const h = 36;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return new Float32Array(w * h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const { data } = ctx.getImageData(0, 0, w, h);
+      const luma = new Float32Array(w * h);
+      for (let i = 0, p = 0; i < data.length; i += 4, p += 1) {
+        luma[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      }
+      return luma;
+    };
+
+    const [a, b] = await Promise.all([loadSmallLuma(frameA), loadSmallLuma(frameB)]);
+    let diffSum = 0;
+    const len = Math.min(a.length, b.length);
+    for (let i = 0; i < len; i += 1) {
+      diffSum += Math.abs(a[i] - b[i]);
+    }
+    return Number((diffSum / Math.max(1, len)).toFixed(2));
+  } catch {
+    return 0;
+  }
+}
+
 export interface KycOcrAnalysisResponse {
   ocrAvailable: boolean;
   isRealEgyptianId: boolean;

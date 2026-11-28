@@ -877,10 +877,15 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        {t(
-                          'تم التحقق من بطاقة الرقم القومي + عقد الملكية المسجل + التحقق البيومتري للوجه 98.6%',
-                          'National ID, property title deed, and 98.6% facial biometric match verified'
-                        )}
+                        {apartment.verificationStatus === 'verified' && apartment.ownerId !== 'showcase_owner'
+                          ? t(
+                              'تم التحقق من بطاقة الرقم القومي والمستندات ومطابقة الوجه بالكاميرا الحية',
+                              'National ID, documents, and live facial verification confirmed'
+                            )
+                          : t(
+                              'بيانات المالك والتوثيق تخضع لمراجعة المنصة والتحقق الكامل',
+                              'Landlord profile and documents are subject to platform verification'
+                            )}
                       </p>
                     </div>
                   </div>

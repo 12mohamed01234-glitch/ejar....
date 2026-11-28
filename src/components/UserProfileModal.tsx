@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { UserAccountData } from './AuthModal';
-import { generateMockReceiptDataUrl } from './TenantWalletModal';
+import { inspectIdCardImageQuality, validateEgyptianNationalIdStrict } from '../lib/kycVerification';
 import {
   formatEgp,
   TenantWalletRecord,
@@ -180,40 +180,34 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [photoUploadMessage, setPhotoUploadMessage] = useState<string | null>(null);
 
-  // Phone Verification Sub-flow
-  const [isPhoneVerified, setIsPhoneVerified] = useState<boolean>(Boolean(landlordVerification));
-  const [phoneOtpStep, setPhoneOtpStep] = useState<'idle' | 'sending' | 'otp_input' | 'verified'>('idle');
-  const [otpInput, setOtpInput] = useState('');
+  // Phone Direct Save State (Egyptian mobile)
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [phoneSuccessMsg, setPhoneSuccessMsg] = useState<string | null>(null);
+  const [isSavingPhone, setIsSavingPhone] = useState<boolean>(false);
+  const isPhoneVerified = VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(
+    String(userData?.phone || editedPhone || '').trim()
+  );
 
   // National ID Verification State
   const [nationalIdText, setNationalIdText] = useState<string>(landlordVerification?.nationalIdNumber || '');
   const [idFrontPhoto, setIdFrontPhoto] = useState<string | null>(landlordVerification?.nationalIdFrontUrl || null);
   const [idBackPhoto, setIdBackPhoto] = useState<string | null>(landlordVerification?.nationalIdBackUrl || null);
-  const [isIdVerified, setIsIdVerified] = useState<boolean>(Boolean(landlordVerification));
+  const [isIdVerified, setIsIdVerified] = useState<boolean>(
+    Boolean(landlordVerification?.status === 'verified' && landlordVerification?.nationalIdNumber)
+  );
   const [isUploadingKycPhoto, setIsUploadingKycPhoto] = useState<boolean>(false);
   const [kycUploadError, setKycUploadError] = useState<string | null>(null);
-  const [isUploadingReceipt, setIsUploadingReceipt] = useState<boolean>(false);
 
-  // Facial Liveness State
-  const [isLivenessVerified, setIsLivenessVerified] = useState<boolean>(Boolean(landlordVerification?.facialMatchScore));
-  const [livenessStage, setLivenessStage] = useState<'idle' | 'center' | 'right' | 'left' | 'done'>('idle');
-  const [livenessScore, setLivenessScore] = useState<number>(landlordVerification?.facialMatchScore || 0);
+  // Live Facial Check State (only true if real score > 0 from camera KYC)
+  const isLivenessVerified = Boolean(
+    landlordVerification?.facialMatchScore && landlordVerification.facialMatchScore > 0
+  );
+  const livenessScore = landlordVerification?.facialMatchScore || 0;
 
-  // Wallet Management Sub-flow
-  const [depositAmount, setDepositAmount] = useState<number>(1000);
-  const [customDepositText, setCustomDepositText] = useState<string>('');
-  const [depositMethod, setDepositMethod] = useState<PaymentMethodType>('instapay');
-  const [isProcessingDeposit, setIsProcessingDeposit] = useState<boolean>(false);
-  const [walletFeedback, setWalletFeedback] = useState<string | null>(null);
+  // Escrow & Ledger Filter State
   const [txFilter, setTxFilter] = useState<'all' | 'deposit' | 'deduction'>('all');
-
-  // Receipt Screenshot & Approval State
-  const [receiptScreenshot, setReceiptScreenshot] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [previewLightboxUrl, setPreviewLightboxUrl] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [approvingTxId, setApprovingTxId] = useState<string | null>(null);
-  const receiptFileInputRef = useRef<HTMLInputElement>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -255,19 +249,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     },
     {
       id: 'phone',
-      label: t('رقم الهاتف وتأكيده برمز التحقق (OTP)', 'Verified Phone Number (OTP)'),
+      label: t('رقم الموبايل المصري الصحيح', 'Valid Egyptian Mobile Number'),
       weight: 20,
       done: isPhoneVerified,
     },
     {
       id: 'nid',
-      label: t('بطاقة الرقم القومي المصرية (14 رقم مدققة ضد التزييف)', 'Official Egyptian National ID (Anti-Fake)'),
+      label: t('بطاقة الرقم القومي المصرية (14 رقم)', 'Egyptian National ID (14 digits)'),
       weight: 20,
       done: isIdVerified && Boolean(idFrontPhoto),
     },
     {
       id: 'liveness',
-      label: t('الفحص البيومتري لحيوية الوجه بالكاميرا', 'Biometric Facial Liveness'),
+      label: t('التصوير الحي ومطابقة الوجه بالكاميرا', 'Live Camera Facial Check'),
       weight: 20,
       done: isLivenessVerified,
     },
@@ -337,13 +331,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     }
   };
 
-  // Handle ID Front & Back Photo Upload to Supabase Storage (bucket: kyc-documents)
+  // Handle ID Front & Back Photo Upload to Supabase Storage (bucket: kyc-documents) with strict quality check
   const handleIdFrontUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !userData) return;
     setIsUploadingKycPhoto(true);
     setKycUploadError(null);
     try {
+      const quality = await inspectIdCardImageQuality(file);
+      if (!quality.ok) {
+        setKycUploadError(quality.errorAr || t('صورة وجه البطاقة غير واضحة أو غير صالحة.', 'ID front image is invalid or unclear.'));
+        return;
+      }
       const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
       const cleanUid = userData.uid.replace(/[^a-zA-Z0-9_-]/g, '_');
       const filePath = `kyc/${cleanUid}_id_front_${Date.now()}.${ext}`;
@@ -355,7 +354,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setKycUploadError(
         err instanceof Error
           ? err.message
-          : t('فشل رفع صورة وجه البطاقة إلى Supabase Storage', 'Failed to upload ID front to Supabase Storage')
+          : t('فشل رفع صورة وجه البطاقة إلى التخزين السحابي', 'Failed to upload ID front to cloud storage')
       );
     } finally {
       setIsUploadingKycPhoto(false);
@@ -369,6 +368,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setIsUploadingKycPhoto(true);
     setKycUploadError(null);
     try {
+      const quality = await inspectIdCardImageQuality(file);
+      if (!quality.ok) {
+        setKycUploadError(quality.errorAr || t('صورة ظهر البطاقة غير واضحة أو غير صالحة.', 'ID back image is invalid or unclear.'));
+        return;
+      }
       const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
       const cleanUid = userData.uid.replace(/[^a-zA-Z0-9_-]/g, '_');
       const filePath = `kyc/${cleanUid}_id_back_${Date.now()}.${ext}`;
@@ -380,7 +384,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       setKycUploadError(
         err instanceof Error
           ? err.message
-          : t('فشل رفع صورة ظهر البطاقة إلى Supabase Storage', 'Failed to upload ID back to Supabase Storage')
+          : t('فشل رفع صورة ظهر البطاقة إلى التخزين السحابي', 'Failed to upload ID back to cloud storage')
       );
     } finally {
       setIsUploadingKycPhoto(false);
@@ -390,153 +394,69 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   const handleSaveBasicInfo = () => {
     if (!editedName.trim()) return;
+    const cleanPhone = normalizeNumericInput(editedPhone).trim();
+    if (cleanPhone && !VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(cleanPhone)) {
+      setPhoneError(t('رقم الموبايل يجب أن يتكون من 11 رقماً ويبدأ بـ 010 أو 011 أو 012 أو 015', 'Egyptian mobile must be 11 digits starting with 010/011/012/015'));
+      return;
+    }
+    setPhoneError(null);
     const updated: UserAccountData = {
       ...userData,
       displayName: editedName.trim(),
-      phone: editedPhone.trim(),
+      phone: cleanPhone,
       photoUrl: profilePhoto,
     };
     onUpdateUserData?.(updated);
     setIsEditing(false);
   };
 
-  // Phone OTP Flow
-  const handleSendPhoneOtp = () => {
-    setPhoneOtpStep('sending');
-    setTimeout(() => {
-      setPhoneOtpStep('otp_input');
-    }, 700);
-  };
-
-  const handleConfirmPhoneOtp = () => {
-    if (otpInput.length >= 4) {
-      setIsPhoneVerified(true);
-      setPhoneOtpStep('verified');
-    }
-  };
-
-  // National ID Verify Flow
-  const handleConfirmNationalId = () => {
-    if (!idValidationResult.isValid) return;
-    setIsIdVerified(true);
-
-    if (userData?.uid) {
-      updateSupabaseKycStatus(userData.uid, {
-        nationalIdNumber: nationalIdText,
-        nationalIdFrontUrl: idFrontPhoto || undefined,
-        nationalIdBackUrl: idBackPhoto || undefined,
-      }).catch(console.warn);
-    }
-  };
-
-  // Facial Liveness Routine (Look center -> right -> left)
-  const handleStartLivenessTest = () => {
-    setLivenessStage('center');
-    setTimeout(() => {
-      setLivenessStage('right');
-      setTimeout(() => {
-        setLivenessStage('left');
-        setTimeout(() => {
-          setLivenessStage('done');
-          setIsLivenessVerified(true);
-          setLivenessScore(99.4);
-
-          if (userData?.uid) {
-            const hasCompleteData =
-              Boolean(userData.displayName?.trim() && userData.email?.includes('@')) &&
-              VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(String(userData.phone || '').trim()) &&
-              Boolean(idFrontPhoto && idBackPhoto);
-            updateSupabaseKycStatus(userData.uid, {
-              facialLivenessVerified: true,
-              facialMatchScore: 99.4,
-              isLandlordVerified: hasCompleteData && userData.role === 'landlord',
-              isTenantVerified: hasCompleteData && userData.role === 'tenant',
-            }).catch(console.warn);
-          }
-        }, 1200);
-      }, 1200);
-    }, 1200);
-  };
-
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard?.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2500);
-  };
-
-  const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    setUploadError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setUploadError(t('يرجى اختيار ملف صورة صالح (PNG, JPG, JPEG)', 'Please choose a valid image file'));
-      return;
-    }
-    setIsUploadingReceipt(true);
-    try {
-      const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
-      const cleanUid = userData.uid.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filePath = `receipts/${cleanUid}_${Date.now()}.${ext}`;
-      const { publicUrl } = await uploadSupabaseFile('kyc-documents', filePath, file);
-      setReceiptScreenshot(publicUrl);
-    } catch (err) {
-      console.error('[UserProfileModal] Receipt upload failed:', err);
-      setUploadError(
-        err instanceof Error
-          ? err.message
-          : t('فشل رفع صورة إيصال التحويل إلى التخزين السحابي.', 'Failed to upload receipt image to cloud storage.')
-      );
-    } finally {
-      setIsUploadingReceipt(false);
-      if (e.target) e.target.value = '';
-    }
-  };
-
-  const handleUseMockReceipt = () => {
-    setUploadError(null);
-    const finalAmount = customDepositText ? Number(customDepositText) || depositAmount : depositAmount;
-    const ref = `DEP-${Math.random().toString(36).substring(2, 7).toUpperCase()}-${Date.now().toString().slice(-4)}`;
-    const methodLabels: Record<PaymentMethodType, string> = {
-      instapay: 'إنستاباي (InstaPay)',
-      mobile_wallet: 'محفظة كاش (فودافون/أورنج/اتصالات/وي)',
-      card_meeza: 'بطاقة ميزة / بنكية',
-      fawry: 'منافذ فوري باي',
-      wallet_balance: 'رصيد المحفظة',
-    };
-    const mock = generateMockReceiptDataUrl(finalAmount, methodLabels[depositMethod] || 'تحويل إلكتروني', ref);
-    setReceiptScreenshot(mock);
-  };
-
-  // Execute Deposit with mandatory screenshot
-  const handleExecuteDeposit = async () => {
-    const finalAmount = customDepositText ? Number(customDepositText) || depositAmount : depositAmount;
-    if (finalAmount < 100) return;
-    if (!receiptScreenshot) {
-      setUploadError(
+  const handleSavePhoneDirect = async () => {
+    setPhoneError(null);
+    setPhoneSuccessMsg(null);
+    const cleanPhone = normalizeNumericInput(editedPhone).trim();
+    if (!VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(cleanPhone)) {
+      setPhoneError(
         t(
-          'يرجى إرفاق سكرين شوت أو صورة إيصال التحويل لتأكيد العملية قبل الإرسال.',
-          'Please attach transfer receipt screenshot to confirm operation.'
+          'يرجى إدخال رقم موبايل مصري صحيح مكوّن من 11 رقماً ويبدأ بـ 010 أو 011 أو 012 أو 015.',
+          'Please enter a valid 11-digit Egyptian mobile number starting with 010, 011, 012, or 015.'
         )
       );
       return;
     }
-    setIsProcessingDeposit(true);
-    setWalletFeedback(null);
-    setUploadError(null);
-
-    const ref = `DEP-${Math.random().toString(36).substring(2, 7).toUpperCase()}-${Date.now().toString().slice(-4)}`;
+    setIsSavingPhone(true);
     try {
-      await new Promise((r) => setTimeout(r, 800));
-      await onDepositWallet(finalAmount, depositMethod, ref, receiptScreenshot);
-      setWalletFeedback(
-        `تم إرسال إيصال التحويل بنجاح! العملية قيد المراجعة، وسيتم إضافة المبلغ (${formatEgp(finalAmount)}) إلى رصيدك فور اعتماد الإيصال.`
-      );
-      setReceiptScreenshot(null);
-      setCustomDepositText('');
-    } catch {
-      setWalletFeedback('حدث خطأ أثناء الاتصال بالبوابة، يرجى المحاولة ثانية');
+      const updated: UserAccountData = {
+        ...userData,
+        phone: cleanPhone,
+      };
+      onUpdateUserData?.(updated);
+      await upsertSupabaseProfile(updated).catch(() => undefined);
+      setPhoneSuccessMsg(t('تم حفظ رقم الموبايل بنجاح ✓', 'Mobile number saved ✓'));
     } finally {
-      setIsProcessingDeposit(false);
+      setIsSavingPhone(false);
+    }
+  };
+
+  // National ID Save Flow (never self-approves verified badge without camera & admin/OCR)
+  const handleConfirmNationalId = () => {
+    setKycUploadError(null);
+    const strictCheck = validateEgyptianNationalIdStrict(nationalIdText);
+    if (!strictCheck.valid || !idValidationResult.isValid) {
+      setKycUploadError(strictCheck.errorAr || idValidationResult.error || t('الرقم القومي غير صحيح.', 'Invalid National ID.'));
+      return;
+    }
+    if (!idFrontPhoto || !idBackPhoto) {
+      setKycUploadError(t('يرجى رفع صورتي وجه وظهر البطاقة أولاً.', 'Please upload both front and back ID photos first.'));
+      return;
+    }
+    setIsIdVerified(true);
+
+    if (userData?.uid) {
+      updateSupabaseKycStatus(userData.uid, {
+        nationalIdNumber: strictCheck.normalized,
+        nationalIdFrontUrl: idFrontPhoto || undefined,
+        nationalIdBackUrl: idBackPhoto || undefined,
+      }).catch(console.warn);
     }
   };
 
@@ -565,39 +485,43 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
       <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-4 sm:my-6">
         {/* Cover Header */}
-        <div className="h-32 sm:h-36 bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 relative p-4 flex flex-col justify-between text-white">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono tracking-widest text-blue-200 uppercase px-2.5 py-1 bg-white/10 rounded-full border border-white/15">
-                {t('لوحة التحكم والحساب الموحد', 'USER DASHBOARD & HUB')}
-              </span>
-            </div>
+        <div className="min-h-[124px] bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 relative px-5 pt-4 pb-16 sm:pb-14 flex flex-col justify-between text-white">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-blue-100 px-3 py-1 bg-white/10 rounded-full border border-white/15">
+              {t('إدارة الحساب والتوثيق', 'Account & Verification Hub')}
+            </span>
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-blue-200 font-mono">
+          <div className="flex items-center justify-between gap-2 mt-2">
+            <span className="text-[11px] text-blue-200 font-mono truncate">
               ID: {userData.uid.slice(0, 10)}
             </span>
-            <div className="flex items-center gap-1 text-xs text-amber-300 font-bold">
+            <div className="flex items-center gap-1.5 text-xs text-amber-300 font-bold shrink-0">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>{isLandlord ? t('حساب مالك عقار', 'Landlord Account') : t('حساب مستأجر موثق', 'Tenant Account')}</span>
+              <span>
+                {isLandlord
+                  ? t('حساب مالك عقار', 'Landlord Account')
+                  : isBlueVerified
+                    ? t('حساب مستأجر موثق', 'Verified Tenant')
+                    : t('حساب مستأجر', 'Tenant Account')}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Profile Head Strip: Avatar, Role, & Progress */}
         <div className="px-6 pt-0 pb-4 relative border-b border-slate-100">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-14 mb-4">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 mb-4">
             {/* Avatar with Camera Overlay */}
-            <div className="flex items-end gap-4">
-              <div className="relative group">
+            <div className="flex items-end gap-3.5 min-w-0">
+              <div className="relative group shrink-0">
                 <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl border-4 border-white shadow-xl overflow-hidden bg-slate-100">
                   <img
                     src={profilePhoto}
@@ -623,7 +547,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   className="hidden"
                 />
 
-                {(isBlueVerified || isFullyVerified) && (
+                {isBlueVerified && (
                   <div
                     title={t('حساب موثق رسمياً بالعلامة الزرقاء', 'Officially Blue-Badge Verified Account')}
                     className="absolute -top-2 -right-2 rtl:-right-auto rtl:-left-2 w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center border-2 border-white shadow-md"
@@ -633,14 +557,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 )}
               </div>
 
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-lg sm:text-xl font-bold text-slate-900">
+              <div className="min-w-0 pt-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-lg sm:text-xl font-bold text-slate-900 truncate max-w-[220px] sm:max-w-[260px]">
                     {userData.displayName}
                   </h3>
-                  {(isBlueVerified || isFullyVerified) && (
+                  {isBlueVerified && (
                     <span title={t('حساب موثق بالعلامة الزرقاء', 'Blue Verified Account')}>
-                      <BadgeCheck className="w-5 h-5 fill-blue-500 text-white drop-shadow-sm" />
+                      <BadgeCheck className="w-5 h-5 fill-blue-500 text-white drop-shadow-sm shrink-0" />
                     </span>
                   )}
                   {onOpenPublicProfile && (
@@ -731,7 +655,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{t('توثيق الهوية والبطاقة (KYC)', 'Identity & Card Verification')}</span>
+              <span>{t('توثيق الهوية والبطاقة', 'Identity Verification')}</span>
               {isIdVerified && <Check className="w-3 h-3 text-emerald-400" />}
             </button>
 
@@ -745,10 +669,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               }`}
             >
               <Wallet className="w-3.5 h-3.5" />
-              <span>{t('المحفظة والرصيد والعمليات', 'Wallet & Balance')}</span>
-              <span className="font-mono text-[10px] bg-white/20 px-1 rounded">
-                {formatEgp(wallet.balanceEgp)}
-              </span>
+              <span>{t('المدفوعات والضمان', 'Escrow & Payments')}</span>
             </button>
           </div>
         </div>
@@ -819,10 +740,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   </label>
                   {!isEditing ? (
                     <div className="text-xs font-mono font-bold text-slate-900 flex items-center gap-1.5">
-                      <span>{userData.phone || '01012345678'}</span>
+                      <span>{userData.phone || t('غير مسجل', 'Not set')}</span>
                       {isPhoneVerified ? (
                         <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded-full font-sans">
-                          {t('موثق ✅', 'Verified ✅')}
+                          {t('مُسجّل ✓', 'Saved ✓')}
                         </span>
                       ) : (
                         <button
@@ -830,7 +751,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                           onClick={() => setActiveTab('kyc')}
                           className="text-[10px] text-rose-700 underline font-sans"
                         >
-                          {t('غير موثق (وثق الآن)', 'Verify now')}
+                          {t('أضف رقم الموبايل', 'Add Mobile')}
                         </button>
                       )}
                     </div>
@@ -849,7 +770,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     {t('نوع الحساب بالمنصة', 'Account Role')}
                   </label>
                   <div className="text-xs font-bold text-slate-900">
-                    {isLandlord ? t('مالك عقارات ومؤجر', 'Landlord') : t('مستأجر موثق', 'Verified Tenant')}
+                    {isLandlord
+                      ? t('مالك عقارات ومؤجر', 'Landlord')
+                      : isBlueVerified
+                        ? t('مستأجر موثق', 'Verified Tenant')
+                        : t('مستأجر', 'Tenant')}
                   </div>
                 </div>
               </div>
@@ -900,11 +825,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
                 </div>
 
-                {/* 3. Phone OTP */}
+                {/* 3. Mobile Number */}
                 <div className="p-3 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className={`w-4 h-4 ${isPhoneVerified ? 'text-emerald-600' : 'text-slate-300'}`} />
-                    <span className="font-semibold text-slate-800">{t('3. توثيق وتأكيد رقم الهاتف المحمول (OTP)', '3. Phone Number OTP')}</span>
+                    <span className="font-semibold text-slate-800">{t('3. رقم الموبايل المصري الصحيح', '3. Valid Egyptian Mobile Number')}</span>
                   </div>
                   {isPhoneVerified ? (
                     <span className="font-mono text-emerald-700 font-bold text-[11px]">20% ✓</span>
@@ -914,7 +839,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       onClick={() => setActiveTab('kyc')}
                       className="text-xs font-bold text-blue-700 hover:underline"
                     >
-                      {t('توثيق الهاتف', 'Verify Phone')}
+                      {t('إضافة الموبايل', 'Add Mobile')}
                     </button>
                   )}
                 </div>
@@ -1000,67 +925,55 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
             )}
 
-            {/* Step A: Phone Number Verification */}
+            {/* Step A: Egyptian Mobile Number */}
             <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 font-bold text-xs text-slate-900">
                   <Phone className="w-4 h-4 text-blue-700" />
-                  <span>{t('1. توثيق رقم الهاتف المحمول المصري', '1. Verify Egyptian Phone Number')}</span>
+                  <span>{t('1. رقم الموبايل المصري', '1. Egyptian Mobile Number')}</span>
                 </div>
                 {isPhoneVerified && (
                   <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
                     <Check className="w-3 h-3" />
-                    <span>{t('تم التوثيق', 'Verified')}</span>
+                    <span>{t('مُحقق ✓', 'Valid ✓')}</span>
                   </span>
                 )}
               </div>
 
-              {!isPhoneVerified ? (
-                <div className="space-y-2">
-                  <div className="flex gap-2">
-                    <input
-                      type="tel"
-                      value={editedPhone}
-                      onChange={(e) => setEditedPhone(e.target.value)}
-                      placeholder="01012345678"
-                      className="flex-1 h-9 px-3 text-xs font-mono rounded-xl border border-slate-300 bg-white"
-                    />
-                    <button
-                      type="button"
-                      disabled={phoneOtpStep === 'sending'}
-                      onClick={handleSendPhoneOtp}
-                      className="px-3.5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-xl whitespace-nowrap"
-                    >
-                      {phoneOtpStep === 'sending' ? t('جاري الإرسال...', 'Sending...') : t('إرسال رمز OTP', 'Send OTP')}
-                    </button>
-                  </div>
-
-                  {phoneOtpStep === 'otp_input' && (
-                    <div className="flex items-center gap-2 pt-1 animate-in fade-in">
-                      <input
-                        type="text"
-                        maxLength={4}
-                        placeholder="1234"
-                        value={otpInput}
-                        onChange={(e) => setOtpInput(normalizeNumericInput(e.target.value))}
-                        className="w-24 h-9 text-center font-mono text-sm tracking-widest rounded-xl border border-emerald-400 bg-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleConfirmPhoneOtp}
-                        className="px-4 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl"
-                      >
-                        {t('تأكيد الرمز', 'Confirm')}
-                      </button>
-                      <span className="text-[10px] text-slate-500">{t('رمز تجريبي: 1234', 'Demo: 1234')}</span>
-                    </div>
-                  )}
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
+                    value={editedPhone}
+                    onChange={(e) => {
+                      setEditedPhone(normalizeNumericInput(e.target.value));
+                      setPhoneError(null);
+                      setPhoneSuccessMsg(null);
+                    }}
+                    placeholder="01012345678"
+                    className="flex-1 h-9 px-3 text-xs font-mono rounded-xl border border-slate-300 bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSavingPhone}
+                    onClick={handleSavePhoneDirect}
+                    className="px-3.5 py-1.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white font-bold text-xs rounded-xl whitespace-nowrap"
+                  >
+                    {isSavingPhone ? t('جاري الحفظ...', 'Saving...') : t('حفظ رقم الموبايل', 'Save Mobile')}
+                  </button>
                 </div>
-              ) : (
-                <p className="text-xs text-slate-600">
-                  {t('رقم هاتفك موثق ومؤكد رسمياً ولا يظهر في العلن لحماية خصوصيتك.', 'Your phone is verified and securely protected.')}
+                {phoneError && (
+                  <p className="text-[11px] text-rose-700 font-semibold">{phoneError}</p>
+                )}
+                {phoneSuccessMsg && (
+                  <p className="text-[11px] text-emerald-700 font-semibold">{phoneSuccessMsg}</p>
+                )}
+                <p className="text-[11px] text-slate-500">
+                  {t('يجب أن يتكون الرقم من 11 رقماً ويبدأ بـ 010 أو 011 أو 012 أو 015.', 'Must be 11 digits starting with 010, 011, 012, or 015.')}
                 </p>
-              )}
+              </div>
             </div>
 
             {/* Step B: Egyptian National ID Anti-Fake Validator */}
@@ -1194,81 +1107,65 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
             </div>
 
-            {/* Step C: Biometric Facial Liveness Check (Look Straight, Turn Right, Turn Left) */}
+            {/* Step C: Real Live Camera Facial Verification */}
             <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 font-bold text-xs text-slate-900">
                   <Camera className="w-4 h-4 text-purple-700" />
-                  <span>{t('3. فحص الحيوية للوجه ومطابقة الملامح (Facial Liveness)', '3. Biometric Facial Liveness')}</span>
+                  <span>{t('3. التصوير الحي بالكاميرا ومطابقة الوجه مع البطاقة', '3. Live Camera Facial Match')}</span>
                 </div>
-                {isLivenessVerified && (
+                {isLivenessVerified && livenessScore > 0 && (
                   <span className="text-[11px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full flex items-center gap-1">
                     <Check className="w-3 h-3" />
-                    <span>{livenessScore || 99.4}% {t('تطابق', 'Match')}</span>
+                    <span>{livenessScore}% {t('تطابق', 'Match')}</span>
                   </span>
                 )}
               </div>
 
-              {livenessStage === 'idle' && !isLivenessVerified && (
+              {!isLivenessVerified ? (
                 <div className="space-y-2">
                   <p className="text-xs text-slate-600">
                     {t(
-                      'يطلب منك النظام النظر للأمام ثم الالتفات يميناً ويساراً للتأكد من وجودك الفعلي ومطابقة الملامح.',
-                      'Interactive check: Look center, turn right, and turn left.'
+                      'يتم فتح الكاميرا الحية في شاشة التوثيق الكاملة للتحقق من وجودك الفعلي ومطابقة وجهك مع صورة البطاقة.',
+                      'Live camera verification opens in the full verification screen to match your face with your ID card.'
                     )}
                   </p>
-                  <button
-                    type="button"
-                    onClick={handleStartLivenessTest}
-                    className="w-full py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>{t('بدء فحص الحيوية للوجه الآن', 'Start Facial Liveness Routine')}</span>
-                  </button>
-                </div>
-              )}
-
-              {livenessStage !== 'idle' && livenessStage !== 'done' && (
-                <div className="p-5 rounded-2xl bg-slate-950 text-white text-center space-y-3 animate-in fade-in">
-                  <div className="w-16 h-16 rounded-full border-4 border-purple-500 animate-pulse mx-auto flex items-center justify-center text-2xl">
-                    {livenessStage === 'center' && '👤'}
-                    {livenessStage === 'right' && '👉'}
-                    {livenessStage === 'left' && '👈'}
-                  </div>
-                  <div className="font-bold text-sm text-amber-300">
-                    {livenessStage === 'center' && t('1/3: انظر مباشرة للأمام نحو الكاميرا 👤', '1/3: Look Straight Ahead 👤')}
-                    {livenessStage === 'right' && t('2/3: التفت برأسك جهة اليمين ببطء ➡️', '2/3: Turn Head Slowly to the Right ➡️')}
-                    {livenessStage === 'left' && t('3/3: التفت برأسك جهة اليسار ببطء ⬅️', '3/3: Turn Head Slowly to the Left ⬅️')}
-                  </div>
-                  <div className="w-48 h-1.5 bg-slate-800 rounded-full mx-auto overflow-hidden">
-                    <div
-                      className="h-full bg-purple-500 transition-all duration-500"
-                      style={{
-                        width: livenessStage === 'center' ? '33%' : livenessStage === 'right' ? '66%' : '100%',
+                  {onOpenFullKycPage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenFullKycPage();
                       }}
-                    />
-                  </div>
+                      className="w-full py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>{t('بدء التصوير الحي بالكاميرا الآن', 'Start Live Camera Verification')}</span>
+                    </button>
+                  )}
                 </div>
-              )}
-
-              {isLivenessVerified && (
+              ) : (
                 <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-purple-950 text-xs flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-purple-700" />
-                  <span>{t('اكتمل فحص الحيوية بنجاح ومطابقة الملامح بنسبة 99.4% مع البطاقة!', 'Facial Liveness Confirmed & Matched!')}</span>
+                  <span>
+                    {livenessScore > 0
+                      ? t(`تم تسجيل التصوير الحي ومطابقة الوجه بنسبة ${livenessScore}%`, `Live camera scan recorded (${livenessScore}% match)`)
+                      : t('تم تسجيل التصوير الحي بالكاميرا بنجاح', 'Live camera verification recorded')}
+                  </span>
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* Tab 3: Integrated Wallet & Financial Transactions */}
+        {/* Tab 3: Unit-Specific Escrow & Financial Ledger */}
         {activeTab === 'wallet' && (
           <div className="p-6 space-y-5 max-h-[55vh] overflow-y-auto no-scrollbar">
-            {/* 3 Core Balances Box (Requirement 1 & 5) */}
+            {/* 3 Core Escrow Summary Boxes */}
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
               <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 p-3 rounded-2xl">
                 <span className="text-slate-500 block text-[10px] font-bold mb-0.5">
-                  {t('الرصيد المتاح (Available)', 'Available Balance')}
+                  {t('المتاح / المرتجع', 'Available / Refunded')}
                 </span>
                 <span className="font-mono text-emerald-800 font-extrabold text-base">
                   {formatEgp(wallet.balanceEgp)}
@@ -1277,7 +1174,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
               <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 p-3 rounded-2xl">
                 <span className="text-slate-500 block text-[10px] font-bold mb-0.5">
-                  {t('المعلق (بالضمان)', 'Pending / Escrow')}
+                  {t('في الضمان (للحجوزات)', 'Held in Escrow')}
                 </span>
                 <span className="font-mono text-amber-900 font-extrabold text-base">
                   {formatEgp(wallet.lockedEscrowEgp)}
@@ -1286,7 +1183,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
               <div className="bg-gradient-to-br from-slate-50 to-slate-100 border border-slate-200 p-3 rounded-2xl">
                 <span className="text-slate-500 block text-[10px] font-bold mb-0.5">
-                  {t('المسحوب / المدفوع', 'Spent / Withdrawn')}
+                  {t('المدفوع للحجوزات', 'Paid for Bookings')}
                 </span>
                 <span className="font-mono text-slate-800 font-extrabold text-base">
                   {formatEgp(totalSpent)}
@@ -1294,269 +1191,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
             </div>
 
-            {walletFeedback && (
-              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold">
-                {walletFeedback}
+            <div className="p-4 rounded-2xl border border-blue-200 bg-blue-50/70 text-xs text-blue-950 flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold">{t('الدفع مخصص لكل وحدة عقارية عبر حساب الضمان (Escrow)', 'Unit-Specific Escrow Payment')}</p>
+                <p className="text-[11px] text-blue-800 leading-relaxed">
+                  {t(
+                    'لا يلزم شحن رصيد عام بالمحفظة. عند اختيار شقة مناسبة ومراجعة شروط عقدها، يمكنك دفع جدية الحجز أو الضمان لتلك الوحدة مباشرة عبر بوابة الدفع أو التحويل الموثق.',
+                    'No general wallet top-up is needed. When you choose an apartment and review its contract terms, you pay the booking escrow directly for that specific unit.'
+                  )}
+                </p>
               </div>
-            )}
-
-            {/* Quick Deposit Form with Electronic Gateways & Screenshot Verification */}
-            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900 block">
-                  {t('شحن وتغذية الرصيد بالمحفظة:', 'Top Up Deposit Balance:')}
-                </span>
-                <span className="text-[10px] text-blue-700 font-bold bg-blue-100/70 px-2 py-0.5 rounded-full">
-                  {t('بوابات دفع إلكترونية معتمدة', 'Official Electronic Gateways')}
-                </span>
-              </div>
-
-              {/* Preset Amounts */}
-              <div className="grid grid-cols-4 gap-1.5">
-                {[500, 1000, 2500, 5000].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => {
-                      setDepositAmount(amt);
-                      setCustomDepositText('');
-                    }}
-                    className={`py-1.5 rounded-xl text-xs font-mono font-bold border transition-all ${
-                      depositAmount === amt && !customDepositText
-                        ? 'bg-blue-700 text-white border-blue-700'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    {formatEgp(amt)}
-                  </button>
-                ))}
-              </div>
-
-              {/* Custom amount */}
-              <div>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={customDepositText}
-                  onChange={(e) => setCustomDepositText(normalizeNumericInput(e.target.value))}
-                  placeholder={t('أو اكتب مبلغاً آخر (مثال: 1500 ج.م)', 'Or type custom amount (e.g. 1500)')}
-                  className="w-full h-8 px-3 text-xs font-bold font-mono rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-600"
-                />
-              </div>
-
-              {/* Electronic Payment Gateways */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setDepositMethod('instapay')}
-                  className={`p-2 rounded-xl text-[11px] font-bold border text-center transition-all ${
-                    depositMethod === 'instapay'
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-600/20'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  <div className="text-[11px] font-bold">إنستاباي (InstaPay)</div>
-                  <div className="text-[9px] text-emerald-700">تحويل لحظي فوري</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDepositMethod('mobile_wallet')}
-                  className={`p-2 rounded-xl text-[11px] font-bold border text-center transition-all ${
-                    depositMethod === 'mobile_wallet'
-                      ? 'border-rose-600 bg-rose-50 text-rose-900 ring-2 ring-rose-600/20'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  <div className="text-[11px] font-bold">فودافون كاش</div>
-                  <div className="text-[9px] text-rose-700">محافظ المحمول</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDepositMethod('card_meeza')}
-                  className={`p-2 rounded-xl text-[11px] font-bold border text-center transition-all ${
-                    depositMethod === 'card_meeza'
-                      ? 'border-blue-600 bg-blue-50 text-blue-900 ring-2 ring-blue-600/20'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  <div className="text-[11px] font-bold">كارت ميزة / فيزا</div>
-                  <div className="text-[9px] text-blue-700">دفع إلكتروني وطني</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDepositMethod('fawry')}
-                  className={`p-2 rounded-xl text-[11px] font-bold border text-center transition-all ${
-                    depositMethod === 'fawry'
-                      ? 'border-amber-600 bg-amber-50 text-amber-900 ring-2 ring-amber-600/20'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  <div className="text-[11px] font-bold">فوري باي</div>
-                  <div className="text-[9px] text-amber-700">منافذ الخدمة</div>
-                </button>
-              </div>
-
-              {/* Gateway Account Reference Instructions */}
-              <div className="p-3 bg-white border border-slate-200 rounded-xl space-y-1.5 text-xs">
-                {depositMethod === 'instapay' && (
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">{t('معرف إنستاباي للمنصة:', 'InstaPay Handle:')}</span>
-                      <span className="font-mono font-bold text-slate-900 select-all">meftahmisr@instapay</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('meftahmisr@instapay', 'instapay')}
-                      className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[10px] flex items-center gap-1"
-                    >
-                      {copiedKey === 'instapay' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedKey === 'instapay' ? 'تم النسخ' : 'نسخ'}</span>
-                    </button>
-                  </div>
-                )}
-                {depositMethod === 'mobile_wallet' && (
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">{t('رقم محفظة كاش المعتمد:', 'Cash Wallet Number:')}</span>
-                      <span className="font-mono font-bold text-slate-900 select-all">01012345678</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('01012345678', 'wallet')}
-                      className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[10px] flex items-center gap-1"
-                    >
-                      {copiedKey === 'wallet' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedKey === 'wallet' ? 'تم النسخ' : 'نسخ'}</span>
-                    </button>
-                  </div>
-                )}
-                {depositMethod === 'card_meeza' && (
-                  <div>
-                    <span className="text-[10px] text-slate-500 block">{t('بوابة ميزة الإلكترونية المعتمدة:', 'Meeza Gateway Ref:')}</span>
-                    <span className="font-mono font-bold text-blue-900 text-[11px]">MEZ-EGYPT-GATEWAY-2026</span>
-                  </div>
-                )}
-                {depositMethod === 'fawry' && (
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">{t('كود الخدمة لدى فوري:', 'Fawry Service Code:')}</span>
-                      <span className="font-mono font-bold text-slate-900 select-all">982 410 721</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('982410721', 'fawry')}
-                      className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[10px] flex items-center gap-1"
-                    >
-                      {copiedKey === 'fawry' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedKey === 'fawry' ? 'تم النسخ' : 'نسخ'}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Receipt Screenshot Upload */}
-              <div className="p-3 bg-blue-50/50 border border-blue-200 rounded-xl space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900 flex items-center gap-1.5">
-                    <ImageIcon className="w-3.5 h-3.5 text-blue-700" />
-                    <span>{t('إرفاق سكرين شوت إيصال التحويل (مطلوب للتأكيد):', 'Transfer Receipt Screenshot (Required):')}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleUseMockReceipt}
-                    className="text-[10px] text-blue-700 font-bold hover:underline inline-flex items-center gap-1"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>{t('توليد إيصال تجريبي للاختبار', 'Mock Receipt')}</span>
-                  </button>
-                </div>
-
-                <input
-                  ref={receiptFileInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleReceiptFileChange}
-                  className="hidden"
-                />
-
-                {receiptScreenshot ? (
-                  <div className="p-2 bg-white rounded-lg border border-blue-200 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <img
-                        src={receiptScreenshot}
-                        alt="Receipt Thumbnail"
-                        className="w-10 h-10 object-cover rounded border border-slate-200 cursor-pointer"
-                        onClick={() => setPreviewLightboxUrl(receiptScreenshot)}
-                      />
-                      <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{t('تم إرفاق صورة الإيصال', 'Receipt attached')}</span>
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewLightboxUrl(receiptScreenshot)}
-                        className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold"
-                      >
-                        {t('معاينة', 'View')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setReceiptScreenshot(null)}
-                        className="p-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px]"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isUploadingReceipt}
-                    onClick={() => receiptFileInputRef.current?.click()}
-                    className="w-full py-3 bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-300 rounded-lg text-slate-700 text-center transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-blue-700" />
-                    <span className="font-semibold text-[11px]">
-                      {isUploadingReceipt
-                        ? t('جاري رفع الإيصال إلى التخزين السحابي...', 'Uploading receipt to cloud storage...')
-                        : t('اضغط هنا لاختيار سكرين شوت أو صورة الإيصال', 'Click to choose screenshot or receipt photo')}
-                    </span>
-                  </button>
-                )}
-
-                {uploadError && (
-                  <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] flex items-center gap-1.5">
-                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                    <span>{uploadError}</span>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                disabled={isProcessingDeposit}
-                onClick={handleExecuteDeposit}
-                className="w-full h-10 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-2 mt-2"
-              >
-                {isProcessingDeposit ? (
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <PlusCircle className="w-4 h-4" />
-                    <span>
-                      {t(
-                        `تأكيد إرسال إيصال شحن ${formatEgp(customDepositText ? Number(customDepositText) || depositAmount : depositAmount)} الآن`,
-                        `Submit Receipt & Credit Now`
-                      )}
-                    </span>
-                  </>
-                )}
-              </button>
             </div>
 
             {/* Transactions Log */}

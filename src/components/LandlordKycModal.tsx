@@ -24,6 +24,7 @@ import {
 } from '../lib/validation';
 import {
   analyzeKycWithServerOcr,
+  computeCameraMotionDelta,
   inspectIdCardImageQuality,
   inspectSelfieDataUrlQuality,
   KycOcrAnalysisResponse,
@@ -132,11 +133,17 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
   );
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // Phone OTP
-  const [phoneVerified, setPhoneVerified] = useState<boolean>(Boolean(existingVerification));
-  const [phoneOtpCode, setPhoneOtpCode] = useState<string>('');
-  const [isSendingPhoneOtp, setIsSendingPhoneOtp] = useState<boolean>(false);
-  const [otpSent, setOtpSent] = useState<boolean>(false);
+  const captureVideoFrameDataUrl = (): string | null => {
+    if (!videoRef.current || !canvasRef.current) return null;
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.88);
+  };
 
   // Camera Management
   const startCamera = async () => {
@@ -203,32 +210,21 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
 
     setIsScanningMatch(true);
     setLivenessStage('center');
+    const centerFrame = captureVideoFrameDataUrl();
 
     setTimeout(() => {
       setLivenessStage('right');
+      const rightFrame = captureVideoFrameDataUrl();
       setTimeout(() => {
         setLivenessStage('left');
         setTimeout(async () => {
-          setLivenessStage('matched');
+          const snapshotDataUrl = captureVideoFrameDataUrl();
 
-          let snapshotDataUrl: string | null = null;
-          if (videoRef.current && canvasRef.current) {
-            const video = videoRef.current;
-            const canvas = canvasRef.current;
-            canvas.width = video.videoWidth || 640;
-            canvas.height = video.videoHeight || 480;
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-              snapshotDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-            }
-          }
-
-          if (!snapshotDataUrl) {
+          if (!snapshotDataUrl || !centerFrame || !rightFrame) {
             setIsScanningMatch(false);
             setLivenessStage('idle');
             setCameraError(
-              t('تعذر التقاط إطار حقيقي من الكاميرا. يرجى المحاولة مرة أخرى.', 'Could not capture real frame from camera.')
+              t('تعذر التقاط إطارات حقيقية متتابعة من الكاميرا. يرجى المحاولة مرة أخرى.', 'Could not capture real sequential frames from camera.')
             );
             return;
           }
@@ -241,6 +237,21 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
             return;
           }
 
+          const delta1 = await computeCameraMotionDelta(centerFrame, rightFrame);
+          const delta2 = await computeCameraMotionDelta(rightFrame, snapshotDataUrl);
+          if (Math.max(delta1, delta2) < 1.2) {
+            setIsScanningMatch(false);
+            setLivenessStage('idle');
+            setCameraError(
+              t(
+                'لم يُرصد تحرك حقيقي أمام الكاميرا أثناء التصوير. يرجى تحريك رأسك يميناً ويساراً أمام الكاميرا بدون تغطية العدسة.',
+                'No real live movement detected on camera. Please move your head slightly right and left in clear light.'
+              )
+            );
+            return;
+          }
+
+          setLivenessStage('matched');
           setCapturedSelfie(snapshotDataUrl);
           setUsedLiveCameraCapture(true);
           stopCamera();
@@ -253,7 +264,7 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
             usedLiveCamera: true,
           });
           setOcrAnalysisResult(analysis);
-          setFacialMatchScore(analysis.faceMatchScore || 78);
+          setFacialMatchScore(analysis.faceMatchScore || 0);
           setIsScanningMatch(false);
         }, 1000);
       }, 1000);

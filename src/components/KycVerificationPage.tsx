@@ -19,6 +19,14 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { normalizeNumericInput } from '../lib/validation';
+import {
+  analyzeKycWithServerOcr,
+  computeCameraMotionDelta,
+  inspectIdCardImageQuality,
+  inspectSelfieDataUrlQuality,
+  KycOcrAnalysisResponse,
+  validateEgyptianNationalIdStrict,
+} from '../lib/kycVerification';
 import { uploadSupabaseDataUrl, uploadSupabaseFile } from '../lib/supabase';
 
 export interface KycVerificationData {
@@ -42,7 +50,7 @@ interface KycVerificationPageProps {
   onBack: () => void;
 }
 
-type Step = 'form' | 'otp' | 'id_front' | 'id_back' | 'liveness' | 'submitted';
+type Step = 'form' | 'id_front' | 'id_back' | 'liveness' | 'submitted';
 
 const GOVERNORATES = [
   'القاهرة', 'الجيزة', 'الإسكندرية', 'البحيرة', 'الشرقية', 'الغربية', 'الدقهلية',
@@ -72,28 +80,27 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
   const [phone, setPhone] = useState(existingData?.phone || '');
   const [governorate, setGovernorate] = useState(existingData?.governorate || 'القاهرة');
 
-  // Step 2: OTP
-  const [otpCode, setOtpCode] = useState('');
-  const [isSendingOtp, setIsSendingOtp] = useState(false);
-  const [otpError, setOtpError] = useState<string | null>(null);
-
-  // Step 3 & 4: ID Card Upload
+  // Step 2 & 3: ID Card Upload
   const [idFrontUrl, setIdFrontUrl] = useState<string | null>(existingData?.idFrontPhotoUrl || null);
+  const [idFrontPreviewDataUrl, setIdFrontPreviewDataUrl] = useState<string | null>(null);
   const [idBackUrl, setIdBackUrl] = useState<string | null>(existingData?.idBackPhotoUrl || null);
   const idFrontInputRef = useRef<HTMLInputElement | null>(null);
   const idBackInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Step 5: Liveness Camera
+  // Step 4: Live Camera & Match
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const frameCenterRef = useRef<string | null>(null);
+  const frameTiltRef = useRef<string | null>(null);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [capturedSelfie, setCapturedSelfie] = useState<string | null>(existingData?.selfiePhotoUrl || null);
   const [livenessStage, setLivenessStage] = useState<'idle' | 'blink' | 'tilt' | 'done'>('idle');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [matchScore, setMatchScore] = useState<number>(existingData?.facialMatchScore || 0);
-  const [matchResult, setMatchResult] = useState<'pending' | 'matched' | 'failed'>('pending');
+  const [matchResult, setMatchResult] = useState<'pending' | 'matched' | 'review_required' | 'failed'>('pending');
+  const [ocrAnalysis, setOcrAnalysis] = useState<KycOcrAnalysisResponse | null>(null);
   const livenessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -147,32 +154,66 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
     return () => { stopCamera(); };
   }, [step]);
 
-  useEffect(() => {
-    if (!isCameraActive) return;
-    if (livenessStage === 'blink') {
-      livenessTimerRef.current = setTimeout(() => setLivenessStage('tilt'), 2500);
-    } else if (livenessStage === 'tilt') {
-      livenessTimerRef.current = setTimeout(() => setLivenessStage('done'), 2500);
-    }
-    return () => { if (livenessTimerRef.current) clearTimeout(livenessTimerRef.current); };
-  }, [livenessStage, isCameraActive]);
-
-  const capturePhoto = useCallback(() => {
-    if (!videoRef.current || !canvasRef.current) return;
+  const captureFrameDataUrl = useCallback((): string | null => {
+    if (!videoRef.current || !canvasRef.current) return null;
     const video = videoRef.current;
     const canvas = canvasRef.current;
     canvas.width = video.videoWidth || 1280;
     canvas.height = video.videoHeight || 720;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return null;
     ctx.save();
     ctx.scale(-1, 1);
     ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
     ctx.restore();
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    return canvas.toDataURL('image/jpeg', 0.9);
+  }, []);
+
+  useEffect(() => {
+    if (!isCameraActive) return;
+    if (livenessStage === 'blink') {
+      frameCenterRef.current = captureFrameDataUrl();
+      livenessTimerRef.current = setTimeout(() => setLivenessStage('tilt'), 2000);
+    } else if (livenessStage === 'tilt') {
+      frameTiltRef.current = captureFrameDataUrl();
+      livenessTimerRef.current = setTimeout(() => setLivenessStage('done'), 2000);
+    }
+    return () => { if (livenessTimerRef.current) clearTimeout(livenessTimerRef.current); };
+  }, [livenessStage, isCameraActive, captureFrameDataUrl]);
+
+  const capturePhoto = useCallback(async () => {
+    setCameraError(null);
+    const dataUrl = captureFrameDataUrl();
+    if (!dataUrl) {
+      setCameraError(t('تعذر التقاط إطار حقيقي من الكاميرا. يرجى المحاولة مرة أخرى.', 'Failed to capture real camera frame.'));
+      return;
+    }
+
+    const selfieQuality = await inspectSelfieDataUrlQuality(dataUrl);
+    if (!selfieQuality.ok) {
+      setCameraError(selfieQuality.errorAr || t('الصورة الملتقطة غير واضحة أو معتمة.', 'Captured image is unclear or dark.'));
+      setLivenessStage('blink');
+      return;
+    }
+
+    if (frameCenterRef.current && frameTiltRef.current) {
+      const delta1 = await computeCameraMotionDelta(frameCenterRef.current, frameTiltRef.current);
+      const delta2 = await computeCameraMotionDelta(frameTiltRef.current, dataUrl);
+      if (Math.max(delta1, delta2) < 1.2) {
+        setCameraError(
+          t(
+            'لم يُرصد تحرك حقيقي أمام الكاميرا. يرجى تحريك رأسك يميناً ويساراً وإعادة التصوير.',
+            'No live movement detected on camera. Please move your head gently and retry.'
+          )
+        );
+        setLivenessStage('blink');
+        return;
+      }
+    }
+
     setCapturedSelfie(dataUrl);
     stopCamera();
-  }, [stopCamera]);
+  }, [captureFrameDataUrl, stopCamera, t]);
 
   // ─── Handlers ─────────────────────────────────────────────────────────
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -182,25 +223,18 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
       setErrorMsg(t('يرجى إدخال الاسم بالكامل (4 أحرف على الأقل)', 'Please enter your full name (at least 4 characters)'));
       return;
     }
-    if (nationalId.length !== 14) {
-      setErrorMsg(t('الرقم القومي يجب أن يتكون من 14 رقماً بالضبط', 'National ID must be exactly 14 digits'));
+    const idCheck = validateEgyptianNationalIdStrict(nationalId);
+    if (!idCheck.valid) {
+      setErrorMsg(idCheck.errorAr || t('الرقم القومي غير صحيح', 'Invalid Egyptian National ID'));
       return;
     }
-    const cleanPhone = phone.replace(/\s/g, '');
+    const cleanPhone = normalizeNumericInput(phone).replace(/\s/g, '');
     if (!/^01[0125][0-9]{8}$/.test(cleanPhone)) {
-      setErrorMsg(t('رقم الهاتف غير صحيح. يجب أن يبدأ بـ 010 أو 011 أو 012 أو 015', 'Invalid Egyptian phone number'));
+      setErrorMsg(t('رقم الموبايل غير صحيح. يجب أن يتكون من 11 رقماً ويبدأ بـ 010 أو 011 أو 012 أو 015', 'Invalid Egyptian phone number (11 digits starting with 010/011/012/015)'));
       return;
     }
-    setIsSendingOtp(true);
-    setTimeout(() => { setIsSendingOtp(false); setStep('otp'); }, 900);
-  };
-
-  const handleVerifyOtp = () => {
-    setOtpError(null);
-    if (otpCode.length < 4) {
-      setOtpError(t('أدخل رمز التحقق المكون من 4 أرقام', 'Enter the 4-digit verification code'));
-      return;
-    }
+    setNationalId(idCheck.normalized);
+    setPhone(cleanPhone);
     setStep('id_front');
   };
 
@@ -214,6 +248,16 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
       return;
     }
     setErrorMsg(null);
+    const quality = await inspectIdCardImageQuality(file);
+    if (!quality.ok) {
+      setErrorMsg(quality.errorAr || t('صورة البطاقة غير واضحة أو غير صالحة.', 'ID image is invalid or unclear.'));
+      if (e.target) e.target.value = '';
+      return;
+    }
+    if (side === 'front' && quality.previewDataUrl) {
+      setIdFrontPreviewDataUrl(quality.previewDataUrl);
+    }
+
     setIsUploadingId(true);
     try {
       const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
@@ -227,7 +271,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : t('تعذر رفع الصورة إلى Supabase Storage، يرجى المحاولة ثانية', 'Upload to Supabase Storage failed, please retry')
+          : t('تعذر رفع الصورة إلى التخزين السحابي، يرجى المحاولة ثانية', 'Upload to cloud storage failed, please retry')
       );
     } finally {
       setIsUploadingId(false);
@@ -237,16 +281,37 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
   const handleAnalyzeMatch = async () => {
     if (!capturedSelfie) return;
     setIsAnalyzing(true);
+    setErrorMsg(null);
     setMatchResult('pending');
-    await new Promise((r) => setTimeout(r, 2000));
-    const score = Math.floor(Math.random() * 7) + 91;
-    setMatchScore(score);
-    setMatchResult('matched');
-    setIsAnalyzing(false);
+    try {
+      const analysis = await analyzeKycWithServerOcr({
+        idFrontDataUrl: idFrontPreviewDataUrl || undefined,
+        selfieDataUrl: capturedSelfie,
+        inputName: fullName.trim(),
+        nationalIdNumber: nationalId.trim(),
+        usedLiveCamera: true,
+      });
+      setOcrAnalysis(analysis);
+      setMatchScore(analysis.faceMatchScore || 0);
+
+      if (analysis.ocrAvailable && !analysis.isRealEgyptianId) {
+        setMatchResult('failed');
+        setErrorMsg(analysis.reasonAr);
+      } else if (analysis.autoApproved) {
+        setMatchResult('matched');
+      } else {
+        setMatchResult('review_required');
+      }
+    } catch {
+      setMatchScore(0);
+      setMatchResult('review_required');
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   const handleCompleteVerification = async () => {
-    if (matchResult !== 'matched') return;
+    if (matchResult !== 'matched' && matchResult !== 'review_required') return;
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
@@ -261,6 +326,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
         uploadedSelfieUrl = publicUrl;
       }
 
+      const isAutoApproved = Boolean(ocrAnalysis?.autoApproved && matchResult === 'matched');
       const record: KycVerificationData = {
         fullName: fullName.trim(),
         nationalId: nationalId.trim(),
@@ -271,7 +337,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
         selfiePhotoUrl: uploadedSelfieUrl,
         facialMatchScore: matchScore,
         submittedAtMs: Date.now(),
-        status: 'pending_review',
+        status: isAutoApproved ? 'approved' : 'pending_review',
       };
       await onComplete(record);
       setStep('submitted');
@@ -288,8 +354,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
   };
 
   const steps = [
-    { key: 'form', label: t('البيانات', 'Info') },
-    { key: 'otp', label: t('تأكيد الهاتف', 'Phone') },
+    { key: 'form', label: t('البيانات والموبايل', 'Info & Mobile') },
     { key: 'id_front', label: t('وجه البطاقة', 'ID Front') },
     { key: 'id_back', label: t('ظهر البطاقة', 'ID Back') },
     { key: 'liveness', label: t('تصوير الوجه', 'Face Scan') },
@@ -448,78 +513,15 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
 
               <button
                 type="submit"
-                disabled={isSendingOtp}
                 className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl transition-all shadow-lg shadow-blue-700/30 flex items-center justify-center gap-2"
               >
-                {isSendingOtp ? (
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <Phone className="w-4 h-4" />
-                    <span>{t('إرسال كود التحقق على هاتفي', 'Send OTP to my phone')}</span>
-                  </>
-                )}
+                <span>{t('متابعة: تصوير وجه البطاقة', 'Next: ID Card Front')}</span>
+                {isRtl ? <ArrowLeft className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
           )}
 
-          {/* ══════ STEP 2: OTP ═══════════════════════════════════════════════ */}
-          {step === 'otp' && (
-            <div className="space-y-5 text-center">
-              <div className="mb-6">
-                <div className="w-16 h-16 rounded-2xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center mx-auto mb-3">
-                  <Phone className="w-8 h-8 text-blue-300" />
-                </div>
-                <h2 className="text-xl font-bold text-white">{t('تأكيد رقم الهاتف', 'Verify Phone Number')}</h2>
-                <p className="text-sm text-slate-400 mt-1">
-                  {t('تم إرسال كود تحقق إلى', 'A code was sent to')}{' '}
-                  <span className="font-mono font-bold text-white ltr">{phone}</span>
-                </p>
-              </div>
-
-              {otpError && (
-                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-200 text-xs flex items-center gap-2 text-start">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span>{otpError}</span>
-                </div>
-              )}
-
-              <div className="max-w-[200px] mx-auto space-y-2">
-                <input
-                  type="text"
-                  maxLength={4}
-                  inputMode="numeric"
-                  autoFocus
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(normalizeNumericInput(e.target.value))}
-                  placeholder="1234"
-                  className="w-full h-16 text-center font-mono text-3xl tracking-[0.6em] rounded-2xl border-2 border-blue-500/50 bg-white/8 text-white focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder:text-slate-600"
-                />
-                <p className="text-[10px] text-slate-500">{t('💡 كود تجريبي: أي 4 أرقام', '💡 Demo: any 4-digit code works')}</p>
-              </div>
-
-              <div className="flex items-center justify-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => { setOtpCode(''); setOtpError(null); setStep('form'); }}
-                  className="px-4 py-2.5 rounded-xl border border-white/15 text-slate-300 text-xs font-semibold hover:bg-white/8"
-                >
-                  {t('تعديل الرقم', 'Edit Number')}
-                </button>
-                <button
-                  type="button"
-                  disabled={otpCode.length < 4}
-                  onClick={handleVerifyOtp}
-                  className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-lg shadow-blue-700/30 disabled:opacity-50 flex items-center gap-1.5"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  {t('تأكيد الكود', 'Confirm Code')}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* ══════ STEP 3: ID FRONT ══════════════════════════════════════════ */}
+          {/* ══════ STEP 2: ID FRONT ══════════════════════════════════════════ */}
           {step === 'id_front' && (
             <div className="space-y-4">
               <div className="text-center mb-6">
@@ -532,7 +534,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
 
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/20 text-emerald-200 text-xs flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-                <span>{t('✓ تم تأكيد رقم الهاتف', '✓ Phone number verified')}</span>
+                <span>{t('✓ تم التحقق من صيغة الرقم القومي ورقم الموبايل وحفظهما', '✓ National ID & mobile format validated')}</span>
               </div>
 
               {idFrontUrl ? (
@@ -568,7 +570,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
               <input ref={idFrontInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleIdFileChange('front')} />
 
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setStep('otp')} className="px-4 py-3 rounded-xl border border-white/15 text-slate-300 text-sm font-semibold hover:bg-white/8">{t('رجوع', 'Back')}</button>
+                <button type="button" onClick={() => setStep('form')} className="px-4 py-3 rounded-xl border border-white/15 text-slate-300 text-sm font-semibold hover:bg-white/8">{t('رجوع', 'Back')}</button>
                 <button
                   type="button"
                   disabled={!idFrontUrl}
@@ -638,7 +640,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
           {step === 'liveness' && (
             <div className="space-y-4">
               <div className="text-center mb-4">
-                <h2 className="text-xl font-bold text-white">{t('تصوير الوجه (Liveness)', 'Face Liveness Check')}</h2>
+                <h2 className="text-xl font-bold text-white">{t('تصوير الوجه بالكاميرا الحية', 'Live Camera Face Check')}</h2>
                 <p className="text-sm text-slate-400 mt-1">{t('اتبع التعليمات لإثبات أنك حاضر أمام الكاميرا', 'Follow instructions to prove your live presence')}</p>
               </div>
 
@@ -760,34 +762,51 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
                   {matchResult === 'matched' && (
                     <div className="p-4 rounded-2xl bg-emerald-500/10 border-2 border-emerald-400/30 text-emerald-200 text-sm text-center space-y-3">
                       <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
-                      <p className="font-bold text-base text-white">{t('الصورة مطابقة!', 'Photo Match Confirmed!')}</p>
-                      <div className="flex items-center justify-center gap-3">
-                        <div className="flex-1 h-2 rounded-full bg-emerald-900/50">
-                          <div className="h-2 rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400 transition-all duration-1000" style={{ width: `${matchScore}%` }} />
+                      <p className="font-bold text-base text-white">{t('تمت مطابقة البطاقة والاسم والرقم القومي والوجه!', 'ID, Name, National ID & Face Match Confirmed!')}</p>
+                      {matchScore > 0 && (
+                        <div className="flex items-center justify-center gap-3">
+                          <div className="flex-1 h-2 rounded-full bg-emerald-900/50">
+                            <div className="h-2 rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400 transition-all duration-1000" style={{ width: `${matchScore}%` }} />
+                          </div>
+                          <span className="font-mono font-bold text-emerald-400 text-sm">{matchScore}%</span>
                         </div>
-                        <span className="font-mono font-bold text-emerald-400 text-sm">{matchScore}%</span>
-                      </div>
-                      <p className="text-xs text-emerald-400">{t('تم التحقق من الهوية بنجاح', 'Identity verified successfully')}</p>
+                      )}
+                      <p className="text-xs text-emerald-300">{ocrAnalysis?.reasonAr || t('تم التحقق من الهوية بنجاح', 'Identity verified successfully')}</p>
+                    </div>
+                  )}
+
+                  {matchResult === 'review_required' && (
+                    <div className="p-4 rounded-2xl bg-amber-500/10 border-2 border-amber-400/30 text-amber-100 text-sm text-center space-y-2">
+                      <Clock className="w-9 h-9 text-amber-400 mx-auto" />
+                      <p className="font-bold text-base text-white">{t('جاهز للإرسال للمراجعة اليدوية', 'Ready for Manual Review')}</p>
+                      <p className="text-xs text-amber-200 leading-relaxed">
+                        {ocrAnalysis?.reasonAr ||
+                          t(
+                            'سيتم مراجعة صور البطاقة ومطابقة الـ 14 رقماً والوجه من إدارة المنصة قبل تفعيل شارة التوثيق.',
+                            'Your ID card, 14-digit National ID, and live photo will be reviewed by an admin before verification badge activation.'
+                          )}
+                      </p>
                     </div>
                   )}
 
                   {matchResult === 'failed' && (
                     <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-400/20 text-rose-200 text-sm text-center space-y-2">
                       <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
-                      <p className="font-bold">{t('لم تتطابق الصورتان', 'Photos did not match')}</p>
+                      <p className="font-bold">{t('لم تتطابق الصورة مع بطاقة رقم قومي صالحة', 'Photo did not pass ID check')}</p>
+                      {ocrAnalysis?.reasonAr && <p className="text-xs text-rose-300">{ocrAnalysis.reasonAr}</p>}
                     </div>
                   )}
 
                   <div className="flex gap-3 pt-1">
                     <button
                       type="button"
-                      onClick={() => { setCapturedSelfie(null); setMatchResult('pending'); setLivenessStage('idle'); void startCamera(); }}
+                      onClick={() => { setCapturedSelfie(null); setMatchResult('pending'); setOcrAnalysis(null); setLivenessStage('idle'); void startCamera(); }}
                       className="px-4 py-3 rounded-xl border border-white/15 text-slate-300 text-sm font-semibold hover:bg-white/8 flex items-center gap-1.5"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       {t('إعادة التصوير', 'Retake')}
                     </button>
-                    {matchResult === 'matched' && (
+                    {(matchResult === 'matched' || matchResult === 'review_required') && (
                       <button
                         type="button"
                         disabled={isSubmitting}
@@ -799,7 +818,9 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
                         ) : (
                           <>
                             <ShieldCheck className="w-4 h-4" />
-                            {t('إرسال للمراجعة والتوثيق', 'Submit for Review & Verification')}
+                            {matchResult === 'matched'
+                              ? t('اعتماد وإتمام التوثيق', 'Complete Verification')
+                              : t('إرسال للمراجعة الإدارية', 'Submit for Admin Review')}
                           </>
                         )}
                       </button>
@@ -825,8 +846,8 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
                   <h2 className="text-2xl font-black text-white">{t('تهانينا! حسابك موثق بالعلامة الزرقاء 💙', 'Congratulations! Blue Badge Verified 💙')}</h2>
                   <p className="text-blue-200 text-sm mt-2 max-w-sm mx-auto leading-relaxed">
                     {t(
-                      'تم اعتماد توثيق هويتك رسمياً. حسابك الآن يمتلك العلامة الزرقاء ويمكنك شحن المحفظة والتواصل المباشر مع الملاك وحجز الشقق بأمان.',
-                      'Your identity verification is officially approved. You now have the Blue Badge, wallet top-up rights, and direct chat access with all landlords.'
+                      'تم اعتماد توثيق هويتك رسمياً. حسابك الآن يمتلك العلامة الزرقاء ويمكنك التواصل المباشر مع الملاك وحجز الشقق ودفع جدية الحجز لكل وحدة بأمان.',
+                      'Your identity verification is officially approved. You now have the Blue Badge and can contact landlords and pay unit-specific booking escrow safely.'
                     )}
                   </p>
                 </div>
@@ -847,10 +868,12 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
                     <span className="text-blue-300 font-mono">{existingData?.phone || phone}</span>
                     <span className="text-slate-500 text-xs">{t('الهاتف', 'Phone')}</span>
                   </div>
-                  <div className="flex items-center justify-between border-t border-white/8 pt-3">
-                    <span className="text-emerald-400 font-mono font-bold">{existingData?.facialMatchScore || 98}% {t('تطابق بيومتري', 'Match')}</span>
-                    <span className="text-slate-500 text-xs">{t('فحص الوجه', 'Facial Scan')}</span>
-                  </div>
+                  {(existingData?.facialMatchScore || matchScore) > 0 && (
+                    <div className="flex items-center justify-between border-t border-white/8 pt-3">
+                      <span className="text-emerald-400 font-mono font-bold">{existingData?.facialMatchScore || matchScore}% {t('مطابقة الوجه', 'Face Match')}</span>
+                      <span className="text-slate-500 text-xs">{t('فحص الوجه', 'Facial Scan')}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-blue-600/10 border border-blue-400/20 rounded-2xl p-4 space-y-2 text-xs text-right">
@@ -859,7 +882,7 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
                     <CheckCircle2 className="w-4 h-4 text-blue-400" />
                   </p>
                   <p className="text-slate-300 flex items-center gap-2 justify-end">
-                    <span>{t('إيداع وشحن الرصيد في المحفظة الإلكترونية', 'Wallet deposits and balance top-up')}</span>
+                    <span>{t('دفع جدية الحجز والضمان لكل وحدة مباشرة', 'Direct per-unit escrow booking payment')}</span>
                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                   </p>
                   <p className="text-slate-300 flex items-center gap-2 justify-end">
@@ -926,9 +949,8 @@ export const KycVerificationPage: React.FC<KycVerificationPageProps> = ({
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="bg-rose-500/8 border border-rose-400/15 rounded-xl p-3 space-y-1.5">
                   <p className="font-bold text-rose-300 flex items-center gap-1.5"><X className="w-3.5 h-3.5" />{t('محظور حالياً', 'Currently Locked')}</p>
-                  <p className="text-slate-400">{t('شحن المحفظة', 'Wallet top-up')}</p>
                   <p className="text-slate-400">{t('التواصل مع الملاك', 'Contacting landlords')}</p>
-                  <p className="text-slate-400">{t('حجز الشقق', 'Booking apartments')}</p>
+                  <p className="text-slate-400">{t('حجز الشقق ودفع الضمان', 'Booking & escrow payment')}</p>
                 </div>
                 <div className="bg-emerald-500/8 border border-emerald-400/15 rounded-xl p-3 space-y-1.5">
                   <p className="font-bold text-emerald-300 flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5" />{t('متاح الآن', 'Available Now')}</p>

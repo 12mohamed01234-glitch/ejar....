@@ -370,16 +370,6 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
       return;
     }
 
-    if (checkoutMode === 'wallet_balance' && (tenantWallet?.balanceEgp ?? 0) < onlineDueTotalEgp) {
-      setErrorMsg(
-        t(
-          `رصيد المحفظة الحالي (${formatEgp(tenantWallet?.balanceEgp ?? 0)}) غير كافٍ لسداد النسبة المطلوبة (${formatNumber(ratePct)}% = ${formatEgp(onlineDueTotalEgp)} ج.م). يمكنك اختيار التحويل اليدوي مع إثبات التحويل أو إرسال طلب حجز مبدئي.`,
-          `Insufficient wallet balance for the ${formatNumber(ratePct)}% online payment.`
-        )
-      );
-      return;
-    }
-
     if (checkoutMode === 'manual_transfer') {
       if (!proofUrl && payerReferenceNote.trim().length < 4) {
         setErrorMsg(
@@ -416,24 +406,20 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
     setProcessing(true);
 
     const activePaymentMethod: PaymentMethodType | 'booking_request' =
-      checkoutMode === 'wallet_balance'
-        ? 'wallet_balance'
-        : checkoutMode === 'manual_transfer'
-          ? manualChannel
-          : checkoutMode === 'paymob_live'
-            ? paymobMethod
-            : 'booking_request';
+      checkoutMode === 'manual_transfer'
+        ? manualChannel
+        : checkoutMode === 'paymob_live'
+          ? paymobMethod
+          : 'booking_request';
 
     const txStatus: PaymentTransactionStatus =
-      checkoutMode === 'wallet_balance'
-        ? 'confirmed'
-        : checkoutMode === 'paymob_live'
-          ? paymobMethod === 'fawry'
-            ? 'pending_verification'
-            : 'confirmed'
-          : checkoutMode === 'manual_transfer'
-            ? 'pending_verification'
-            : 'pending_approval';
+      checkoutMode === 'paymob_live'
+        ? paymobMethod === 'fawry'
+          ? 'pending_verification'
+          : 'confirmed'
+        : checkoutMode === 'manual_transfer'
+          ? 'pending_verification'
+          : 'pending_approval';
 
     const bookingStatusValue: PaymentTransactionRecord['bookingStatus'] =
       txStatus === 'confirmed'
@@ -454,9 +440,7 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
         ? 'EJAR-TRF'
         : checkoutMode === 'booking_request'
           ? 'EJAR-REQ'
-          : checkoutMode === 'wallet_balance'
-            ? 'EJAR-WAL'
-            : 'EJAR-PMB';
+          : 'EJAR-PMB';
 
     const referenceCode = gatewayPaymentRef || generatePaymentReferenceCode(refPrefix);
     const paymentId = `pay_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -598,10 +582,6 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
       const isConfirmedPaid = txStatus === 'confirmed';
       const firestorePaymentMethod: PaymentMethodType =
         activePaymentMethod === 'booking_request' ? 'instapay' : activePaymentMethod;
-
-      if (isConfirmedPaid && checkoutMode === 'wallet_balance' && onDeductWallet) {
-        await onDeductWallet(onlineDueTotalEgp, apartment.id, apartment.title);
-      }
 
       // 1. Save Real Payment / Proof Transaction Record to Supabase `public.payments`
       await createSupabasePaymentTransaction({
@@ -1438,8 +1418,8 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                   </span>
                   <span className="text-amber-900">
                     {t(
-                      'اختر بصدق بين: تسجيل تحويل يدوي موثق مع إرفاق الإثبات، أو الدفع من رصيد المحفظة، أو إرسال طلب حجز مبدئي للمالك.',
-                      'Choose honestly between verified manual transfer with proof upload, wallet balance, or a preliminary booking request.'
+                      'اختر بين: تسجيل تحويل يدوي موثق مع إرفاق الإثبات، أو إرسال طلب حجز مبدئي للمالك.',
+                      'Choose between verified manual transfer with proof upload, or a preliminary booking request.'
                     )}
                   </span>
                 </div>
@@ -1449,10 +1429,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
             {/* 3. High-Contrast Payment / Booking Channels */}
             <div className="space-y-3">
               <label className="block text-xs font-extrabold text-slate-900">
-                {t('اختر طريقة الدفع أو إتمام الحجز', 'Select Payment or Booking Method')}
+                {t('اختر طريقة الدفع أو إتمام الحجز لهذه الوحدة', 'Select Payment or Booking Method for This Unit')}
               </label>
 
-              <div className={`grid grid-cols-1 ${hasLivePaymob ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'} gap-2.5`}>
+              <div className={`grid grid-cols-1 ${hasLivePaymob ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
                 {hasLivePaymob && (
                   <button
                     type="button"
@@ -1499,31 +1479,6 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                   <div>
                     <span className="text-xs font-extrabold text-slate-900 block">{t('تحويل InstaPay / محفظة', 'InstaPay / Wallet Transfer')}</span>
                     <span className="text-[11px] text-slate-600 block mt-0.5">{t('تحويل يدوي + إرفاق الإثبات', 'Manual transfer + proof')}</span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCheckoutMode('wallet_balance');
-                    setErrorMsg(null);
-                  }}
-                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${checkoutMode === 'wallet_balance'
-                    ? 'bg-indigo-50 border-indigo-700 ring-2 ring-indigo-600/25 shadow-sm'
-                    : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
-                    }`}
-                >
-                  <div className="flex items-center justify-between w-full">
-                    <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700">
-                      <Wallet className="w-4 h-4" />
-                    </span>
-                    {checkoutMode === 'wallet_balance' && <CheckCircle2 className="w-4 h-4 text-indigo-700" />}
-                  </div>
-                  <div>
-                    <span className="text-xs font-extrabold text-slate-900 block">{t('رصيد المحفظة', 'Wallet Balance')}</span>
-                    <span className="text-[11px] text-slate-700 font-mono font-bold block mt-0.5">
-                      {formatNumber(tenantWallet?.balanceEgp ?? 0)} {t('ج.م', 'EGP')}
-                    </span>
                   </div>
                 </button>
 
@@ -1801,55 +1756,6 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                         : t(
                           `تسجيل التحويل وإرسال الإثبات للمراجعة (${formatNumber(onlineDueTotalEgp)} ج.م)`,
                           `Submit Transfer & Proof for Review (${formatNumber(onlineDueTotalEgp)} EGP)`
-                        )}
-                    </span>
-                  </button>
-                </div>
-              )}
-
-              {/* MODE C: Instant Wallet Balance Payment */}
-              {checkoutMode === 'wallet_balance' && (
-                <div className="space-y-3">
-                  <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between font-bold text-blue-950">
-                      <span>{t('الرصيد المتاح في محفظتك:', 'Available Wallet Balance:')}</span>
-                      <span className="font-mono text-sm">{formatEgp(tenantWallet?.balanceEgp ?? 0)}</span>
-                    </div>
-                    {(tenantWallet?.balanceEgp ?? 0) >= onlineDueTotalEgp ? (
-                      <p className="text-emerald-700 font-semibold">
-                        {t(
-                          `رصيدك يغطي نسبة الـ ${formatNumber(ratePct)}% المطلوبة — سيتم الخصم وتأكيد الحجز وفك قفل العنوان وهاتف المالك فوراً.`,
-                          `Balance covers the ${formatNumber(ratePct)}% due — booking and contact unlock will execute immediately.`
-                        )}
-                      </p>
-                    ) : (
-                      <p className="text-amber-800 font-semibold">
-                        {t(
-                          `ينقصك ${formatEgp(onlineDueTotalEgp - (tenantWallet?.balanceEgp ?? 0))} في المحفظة. يمكنك اختيار «تحويل مع إرفاق الإثبات» أو «طلب حجز مبدئي».`,
-                          `Short by ${formatEgp(onlineDueTotalEgp - (tenantWallet?.balanceEgp ?? 0))}. Use Transfer + Proof or Booking Request.`
-                        )}
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={
-                      processing ||
-                      isBanned ||
-                      isBookingsPaused ||
-                      (tenantWallet?.balanceEgp ?? 0) < onlineDueTotalEgp
-                    }
-                    onClick={() => void handleConfirmEscrowPayment()}
-                    className="w-full py-3 px-4 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors flex items-center justify-center gap-2"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>
-                      {processing
-                        ? t('جاري تنفيذ الدفع...', 'Processing Payment...')
-                        : t(
-                          `تأكيد الدفع من المحفظة (${formatNumber(onlineDueTotalEgp)} ج.م)`,
-                          `Pay from Wallet (${formatNumber(onlineDueTotalEgp)} EGP)`
                         )}
                     </span>
                   </button>

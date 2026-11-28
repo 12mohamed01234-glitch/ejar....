@@ -3839,17 +3839,6 @@ export function App() {
             myTenantBookings={myTenantBookings}
             tenantWallet={wallet}
             onOpenWallet={() => {
-              if (!isBlueVerified) {
-                showToast(
-                  t(
-                    'عفواً، لا يمكنك شحن المحفظة إلا بعد توثيق حسابك بالعلامة الزرقاء.',
-                    'You must be verified with the Blue Badge to deposit or top up your wallet.'
-                  )
-                );
-                setSelectedApartment(null);
-                setActiveTab('kyc');
-                return;
-              }
               setIsWalletModalOpen(true);
             }}
             isFavorite={
@@ -3989,16 +3978,6 @@ export function App() {
             banRecord={activeUserBanRecord}
             tenantWallet={wallet}
             onOpenWallet={() => {
-              if (!isBlueVerified) {
-                showToast(
-                  t(
-                    'عفواً، لا يمكنك شحن المحفظة إلا بعد توثيق حسابك بالعلامة الزرقاء.',
-                    'You must be verified with the Blue Badge to deposit or top up your wallet.'
-                  )
-                );
-                setActiveTab('kyc');
-                return;
-              }
               setIsWalletModalOpen(true);
             }}
             onRequestSignIn={async () => setIsAuthModalOpen(true)}
