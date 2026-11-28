@@ -116,12 +116,28 @@ ALTER TABLE public.bookings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wallets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
 
--- POLICIES: Secure RLS — public read only where needed, writes restricted to authenticated owners
+-- POLICIES: Secure RLS — protect sensitive PII in `profiles` (owner or admin only)
 DROP POLICY IF EXISTS "Public profiles read" ON public.profiles;
-CREATE POLICY "Public profiles read" ON public.profiles FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Users and admins read own or managed profiles" ON public.profiles;
+CREATE POLICY "Users and admins read own or managed profiles" ON public.profiles
+  FOR SELECT USING (auth.uid()::text = id OR public.is_admin_user());
 DROP POLICY IF EXISTS "Public profiles write" ON public.profiles;
 CREATE POLICY "Authenticated users manage own profile" ON public.profiles
-  FOR ALL USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
+  FOR ALL USING (auth.uid()::text = id) WITH CHECK (auth.uid()::text = id);
+
+-- Safe public view (non-PII fields only: excludes email, phone, national_id, KYC URLs)
+CREATE OR REPLACE VIEW public.public_profiles AS
+SELECT
+  id,
+  display_name,
+  role,
+  photo_url,
+  is_landlord_verified,
+  is_tenant_verified,
+  created_at
+FROM public.profiles;
+
+GRANT SELECT ON public.public_profiles TO anon, authenticated;
 
 DROP POLICY IF EXISTS "Public apartments read" ON public.apartments;
 CREATE POLICY "Public apartments read" ON public.apartments FOR SELECT USING (true);
@@ -232,23 +248,94 @@ END $$;
 -- 6. ENSURE GALLERY COLUMN & STORAGE BUCKETS/POLICIES EXIST
 ALTER TABLE public.apartments ADD COLUMN IF NOT EXISTS image_urls TEXT[] DEFAULT '{}';
 
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('apartments', 'apartments', true)
-ON CONFLICT (id) DO UPDATE SET public = true;
+-- Public bucket for apartment listing photos & videos (max 50MB, allowed image/video MIME only)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'apartments',
+  'apartments',
+  true,
+  52428800,
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/avif', 'video/mp4', 'video/webm', 'video/quicktime']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = true,
+  file_size_limit = 52428800,
+  allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/avif', 'video/mp4', 'video/webm', 'video/quicktime'];
 
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('avatars', 'avatars', true)
-ON CONFLICT (id) DO UPDATE SET public = true;
+-- Public bucket for user avatars (max 5MB, allowed image MIME only)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'avatars',
+  'avatars',
+  true,
+  5242880,
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/avif']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = true,
+  file_size_limit = 5242880,
+  allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/avif'];
 
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('kyc-documents', 'kyc-documents', true)
-ON CONFLICT (id) DO UPDATE SET public = true;
+-- PRIVATE bucket for sensitive KYC documents (National ID, Selfie, Title Deed, Payment Proofs)
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'kyc-documents',
+  'kyc-documents',
+  false,
+  10485760,
+  ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/avif', 'application/pdf']
+)
+ON CONFLICT (id) DO UPDATE SET
+  public = false,
+  file_size_limit = 10485760,
+  allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/avif', 'application/pdf'];
 
+-- Drop legacy wide-open policy
 DROP POLICY IF EXISTS "Public Upload Apartments" ON storage.objects;
-CREATE POLICY "Public Upload Apartments" ON storage.objects
-  FOR ALL TO anon, authenticated
-  USING (bucket_id IN ('apartments', 'avatars', 'kyc-documents'))
-  WITH CHECK (bucket_id IN ('apartments', 'avatars', 'kyc-documents'));
+DROP POLICY IF EXISTS "Public read apartments and avatars" ON storage.objects;
+DROP POLICY IF EXISTS "Authenticated upload apartments and avatars" ON storage.objects;
+DROP POLICY IF EXISTS "Owner or admin update apartments and avatars" ON storage.objects;
+DROP POLICY IF EXISTS "Owner or admin delete apartments and avatars" ON storage.objects;
+DROP POLICY IF EXISTS "Owner or admin read private kyc" ON storage.objects;
+DROP POLICY IF EXISTS "Authenticated upload private kyc" ON storage.objects;
+DROP POLICY IF EXISTS "Owner or admin modify private kyc" ON storage.objects;
+DROP POLICY IF EXISTS "Owner or admin delete private kyc" ON storage.objects;
+
+-- A) Public read for apartment photos & avatars; authenticated upload; ONLY owner or admin can update/delete
+CREATE POLICY "Public read apartments and avatars" ON storage.objects
+  FOR SELECT TO anon, authenticated
+  USING (bucket_id IN ('apartments', 'avatars'));
+
+CREATE POLICY "Authenticated upload apartments and avatars" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id IN ('apartments', 'avatars'));
+
+CREATE POLICY "Owner or admin update apartments and avatars" ON storage.objects
+  FOR UPDATE TO authenticated
+  USING (bucket_id IN ('apartments', 'avatars') AND (owner = auth.uid() OR public.is_admin_user()))
+  WITH CHECK (bucket_id IN ('apartments', 'avatars') AND (owner = auth.uid() OR public.is_admin_user()));
+
+CREATE POLICY "Owner or admin delete apartments and avatars" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id IN ('apartments', 'avatars') AND (owner = auth.uid() OR public.is_admin_user()));
+
+-- B) Strict Private KYC bucket policies: ONLY owner or admin can read, update, or delete
+CREATE POLICY "Owner or admin read private kyc" ON storage.objects
+  FOR SELECT TO authenticated
+  USING (bucket_id = 'kyc-documents' AND (owner = auth.uid() OR public.is_admin_user()));
+
+CREATE POLICY "Authenticated upload private kyc" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'kyc-documents');
+
+CREATE POLICY "Owner or admin modify private kyc" ON storage.objects
+  FOR UPDATE TO authenticated
+  USING (bucket_id = 'kyc-documents' AND (owner = auth.uid() OR public.is_admin_user()))
+  WITH CHECK (bucket_id = 'kyc-documents' AND (owner = auth.uid() OR public.is_admin_user()));
+
+CREATE POLICY "Owner or admin delete private kyc" ON storage.objects
+  FOR DELETE TO authenticated
+  USING (bucket_id = 'kyc-documents' AND (owner = auth.uid() OR public.is_admin_user()));
 
 -- 7. PAYMENTS / TRANSACTIONS LOG TABLE (Proof, Reference Code, & Settlement Tracking)
 CREATE TABLE IF NOT EXISTS public.payments (
@@ -289,3 +376,153 @@ CREATE INDEX IF NOT EXISTS idx_payments_user ON public.payments(user_id);
 CREATE INDEX IF NOT EXISTS idx_payments_landlord ON public.payments(landlord_id);
 CREATE INDEX IF NOT EXISTS idx_payments_apt ON public.payments(apartment_id);
 CREATE INDEX IF NOT EXISTS idx_payments_ref ON public.payments(reference_code);
+
+-- 8. SECURE ADMIN ROLE VIA SUPABASE AUTH / RLS (No hardcoded frontend passwords)
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+
+-- Helper function: checks whether the current Supabase Auth user is an approved platform admin
+CREATE OR REPLACE FUNCTION public.is_admin_user()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()::text
+      AND is_admin = true
+  );
+$$;
+
+-- Prevent clients from self-promoting to is_admin = true via REST upsert/update
+CREATE OR REPLACE FUNCTION public.prevent_client_admin_escalation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  -- Allow service_role or direct SQL dashboard migrations; block regular anon/authenticated users from setting is_admin=true
+  IF current_setting('role', true) IN ('anon', 'authenticated') THEN
+    IF TG_OP = 'INSERT' THEN
+      NEW.is_admin := false;
+    ELSIF TG_OP = 'UPDATE' AND NEW.is_admin IS DISTINCT FROM OLD.is_admin THEN
+      NEW.is_admin := OLD.is_admin;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_prevent_client_admin_escalation ON public.profiles;
+CREATE TRIGGER trg_prevent_client_admin_escalation
+  BEFORE INSERT OR UPDATE ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.prevent_client_admin_escalation();
+
+-- Allow verified Supabase Auth admins to manage apartments, bookings & payments under RLS
+DROP POLICY IF EXISTS "Admins manage all apartments" ON public.apartments;
+CREATE POLICY "Admins manage all apartments" ON public.apartments
+  FOR ALL USING (public.is_admin_user()) WITH CHECK (public.is_admin_user());
+
+DROP POLICY IF EXISTS "Admins manage all bookings" ON public.bookings;
+CREATE POLICY "Admins manage all bookings" ON public.bookings
+  FOR ALL USING (public.is_admin_user()) WITH CHECK (public.is_admin_user());
+
+DROP POLICY IF EXISTS "Admins manage all payments" ON public.payments;
+CREATE POLICY "Admins manage all payments" ON public.payments
+  FOR ALL USING (public.is_admin_user()) WITH CHECK (public.is_admin_user());
+
+-- 9. SERVER-SIDE INTEGRITY TRIGGERS FOR BOOKINGS & PAYMENTS
+-- Enforces monthly-only for non-hotels & recalculates escrow/commission from `public.apartments`
+CREATE OR REPLACE FUNCTION public.verify_booking_amounts_before_insert()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  apt_cat TEXT;
+  apt_monthly NUMERIC;
+  apt_daily NUMERIC;
+  apt_bed NUMERIC;
+  apt_rate NUMERIC;
+  unit_price NUMERIC;
+  expected_fee NUMERIC;
+BEGIN
+  SELECT category, monthly_rent_egp, daily_rate_egp, student_price_per_bed_egp, commission_rate_pct
+  INTO apt_cat, apt_monthly, apt_daily, apt_bed, apt_rate
+  FROM public.apartments
+  WHERE id = NEW.apartment_id;
+
+  IF FOUND THEN
+    IF apt_cat <> 'hotel_room' AND NEW.rental_unit = 'day' THEN
+      NEW.rental_unit := 'month';
+    END IF;
+
+    IF NEW.rental_unit = 'day' AND apt_cat = 'hotel_room' AND apt_daily > 0 THEN
+      unit_price := apt_daily;
+    ELSIF NEW.rental_unit = 'student_bed' AND apt_bed > 0 THEN
+      unit_price := apt_bed * GREATEST(1, COALESCE(NEW.beds_booked, 1));
+    ELSE
+      unit_price := apt_monthly;
+    END IF;
+
+    expected_fee := ROUND(unit_price * (GREATEST(0, LEAST(100, COALESCE(apt_rate, 10))) / 100.0));
+    NEW.total_rent_egp := unit_price;
+    IF expected_fee > 0 AND COALESCE(NEW.escrow_amount_egp, 0) < expected_fee THEN
+      NEW.escrow_amount_egp := expected_fee;
+      NEW.commission_amount_egp := expected_fee;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_verify_booking_amounts ON public.bookings;
+CREATE TRIGGER trg_verify_booking_amounts
+  BEFORE INSERT ON public.bookings
+  FOR EACH ROW
+  EXECUTE FUNCTION public.verify_booking_amounts_before_insert();
+
+CREATE OR REPLACE FUNCTION public.verify_payment_amounts_before_insert()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  apt_monthly NUMERIC;
+  apt_rate NUMERIC;
+  expected_fee NUMERIC;
+BEGIN
+  IF NEW.channel_mode = 'booking_request' OR COALESCE(NEW.is_demo, false) = true THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT monthly_rent_egp, commission_rate_pct
+  INTO apt_monthly, apt_rate
+  FROM public.apartments
+  WHERE id = NEW.apartment_id;
+
+  IF FOUND AND apt_monthly > 0 THEN
+    expected_fee := ROUND(apt_monthly * (GREATEST(0, LEAST(100, COALESCE(apt_rate, 10))) / 100.0));
+    IF expected_fee > 0 AND COALESCE(NEW.amount_egp, 0) <= 0 THEN
+      NEW.amount_egp := expected_fee;
+    END IF;
+    IF COALESCE(NEW.landlord_remaining_egp, 0) <= 0 THEN
+      NEW.landlord_remaining_egp := GREATEST(0, apt_monthly - NEW.amount_egp);
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_verify_payment_amounts ON public.payments;
+CREATE TRIGGER trg_verify_payment_amounts
+  BEFORE INSERT ON public.payments
+  FOR EACH ROW
+  EXECUTE FUNCTION public.verify_payment_amounts_before_insert();

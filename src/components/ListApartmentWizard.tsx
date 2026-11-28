@@ -513,6 +513,7 @@ export const ListApartmentWizard: React.FC<ListApartmentWizardProps> = ({
 
   const handleSubmitListing = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg(null);
 
     if (!currentUser) {

@@ -48,6 +48,7 @@ export const NotificationsInboxModal: React.FC<NotificationsInboxModalProps> = (
 }) => {
   const { lang, t, formatNumber } = useI18n();
   const [filter, setFilter] = useState<NotifCategoryFilter>('all');
+  const [busyAction, setBusyAction] = useState(false);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
@@ -115,7 +116,7 @@ export const NotificationsInboxModal: React.FC<NotificationsInboxModalProps> = (
         icon: <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />,
         bg: 'bg-rose-50 text-rose-800 border-rose-200',
         label: t('أمان ورقابة المنصة', 'Platform Safety'),
-        borderAccent: 'border-r-4 border-r-rose-500',
+        borderAccent: 'border-s-4 border-s-rose-500',
       };
     }
     if (isFinancial) {
@@ -123,7 +124,7 @@ export const NotificationsInboxModal: React.FC<NotificationsInboxModalProps> = (
         icon: <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />,
         bg: 'bg-emerald-50 text-emerald-800 border-emerald-200',
         label: t('مدفوعات ومحفظة', 'Payments & Wallet'),
-        borderAccent: 'border-r-4 border-r-emerald-500',
+        borderAccent: 'border-s-4 border-s-emerald-500',
       };
     }
     if (statusType === 'approved' || statusType === 'chat_unlocked') {
@@ -131,14 +132,14 @@ export const NotificationsInboxModal: React.FC<NotificationsInboxModalProps> = (
         icon: <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />,
         bg: 'bg-blue-50 text-blue-800 border-blue-200',
         label: t('حجوزات وعقود', 'Bookings & Contracts'),
-        borderAccent: 'border-r-4 border-r-blue-500',
+        borderAccent: 'border-s-4 border-s-blue-500',
       };
     }
     return {
       icon: <Home className="w-4 h-4 text-indigo-600 shrink-0" />,
       bg: 'bg-indigo-50 text-indigo-800 border-indigo-200',
       label: t('إعلانات المنصة', 'Listings & Info'),
-      borderAccent: 'border-r-4 border-r-indigo-500',
+      borderAccent: 'border-s-4 border-s-indigo-500',
     };
   };
 
@@ -149,7 +150,10 @@ export const NotificationsInboxModal: React.FC<NotificationsInboxModalProps> = (
       aria-modal="true"
       aria-labelledby="notifications-inbox-title"
     >
-      <div className="relative w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+      <div
+        dir={lang === 'ar' ? 'rtl' : 'ltr'}
+        className="relative w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-gradient-to-r from-slate-50 via-white to-blue-50/30">
           <div className="flex items-center gap-3">
@@ -249,8 +253,17 @@ export const NotificationsInboxModal: React.FC<NotificationsInboxModalProps> = (
             {unreadCount > 0 && (
               <button
                 type="button"
-                onClick={() => void onMarkAllAsRead()}
-                className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg transition-colors"
+                disabled={busyAction}
+                onClick={async () => {
+                  if (busyAction) return;
+                  setBusyAction(true);
+                  try {
+                    await onMarkAllAsRead();
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:text-blue-900 disabled:opacity-50 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg transition-colors"
               >
                 <CheckCheck className="w-3.5 h-3.5" />
                 <span>{t('تعيين الكل كمقروء', 'Mark all read')}</span>
@@ -259,9 +272,18 @@ export const NotificationsInboxModal: React.FC<NotificationsInboxModalProps> = (
             {notifications.length > 0 && onClearAll && (
               <button
                 type="button"
-                onClick={() => void onClearAll()}
+                disabled={busyAction}
+                onClick={async () => {
+                  if (busyAction) return;
+                  setBusyAction(true);
+                  try {
+                    await onClearAll();
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
                 title={t('مسح الإشعارات', 'Clear notifications')}
-                className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-50 hover:bg-rose-50 rounded-lg transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

@@ -90,74 +90,145 @@ export default async function handler(
       }
 
       const isSuccess = obj?.success === true || obj?.success === 'true';
+      const isPending = obj?.pending === true || obj?.pending === 'true';
+      const isVoidedOrRefunded =
+        obj?.is_voided === true ||
+        obj?.is_voided === 'true' ||
+        obj?.is_refunded === true ||
+        obj?.is_refunded === 'true' ||
+        obj?.error_occured === true ||
+        obj?.error_occured === 'true';
+
       const merchantOrderId = String(obj?.order?.merchant_order_id || '');
+      const paymobOrderId = String(obj?.order?.id ?? obj?.order ?? '');
       const amountEgp = Math.round(Number(obj?.amount_cents || 0) / 100);
       const txId = String(obj?.id || '');
+      const payMethod =
+        obj?.source_data?.type === 'wallet'
+          ? 'mobile_wallet'
+          : obj?.source_data?.type === 'aggregator'
+            ? 'fawry'
+            : 'card_meeza';
 
-      if (isSuccess && merchantOrderId.startsWith('ejar|')) {
+      const supabaseUrl =
+        process.env.SUPABASE_URL?.trim() ||
+        process.env.VITE_SUPABASE_URL?.trim() ||
+        '';
+      const supabaseKey =
+        process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+        process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+        '';
+
+      if (supabaseUrl && supabaseKey && merchantOrderId.startsWith('ejar|')) {
         const [, purpose, userId, apartmentId] = merchantOrderId.split('|');
-        const supabaseUrl =
-          process.env.VITE_SUPABASE_URL?.trim() || 'https://kaajbwzqamhaqvusiivm.supabase.co';
-        const supabaseKey =
-          process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-          process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
-          'sb_publishable_g6yc8lyz7SIrdOfOgJuomA_djg99wiK';
-
         const sb = createClient(supabaseUrl, supabaseKey);
 
-        if (purpose === 'wallet_deposit' && userId && userId !== 'guest') {
-          const { data: w } = await sb
-            .from('wallets')
-            .select('*')
-            .eq('user_id', userId)
-            .maybeSingle();
-          const newBal = Number(w?.balance_egp || 0) + amountEgp;
-          const newTot = Number(w?.total_deposited_egp || 0) + amountEgp;
-          const walletId = w?.id || `wallet_${userId}`;
+        if (isSuccess && !isVoidedOrRefunded) {
+          if (purpose === 'wallet_deposit' && userId && userId !== 'guest') {
+            const { data: w } = await sb
+              .from('wallets')
+              .select('*')
+              .eq('user_id', userId)
+              .maybeSingle();
+            const newBal = Number(w?.balance_egp || 0) + amountEgp;
+            const newTot = Number(w?.total_deposited_egp || 0) + amountEgp;
+            const walletId = w?.id || `wallet_${userId}`;
 
-          await sb.from('wallets').upsert(
-            {
-              id: walletId,
-              user_id: userId,
-              balance_egp: newBal,
-              locked_escrow_egp: Number(w?.locked_escrow_egp || 0),
-              total_deposited_egp: newTot,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id' }
-          );
+            await sb.from('wallets').upsert(
+              {
+                id: walletId,
+                user_id: userId,
+                balance_egp: newBal,
+                locked_escrow_egp: Number(w?.locked_escrow_egp || 0),
+                total_deposited_egp: newTot,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'user_id' }
+            );
 
-          await sb.from('wallet_transactions').upsert(
-            {
-              id: `tx_paymob_${txId}`,
-              wallet_id: walletId,
-              user_id: userId,
-              type: 'deposit',
-              amount_egp: amountEgp,
-              payment_method: obj?.source_data?.type === 'wallet' ? 'mobile_wallet' : 'card_meeza',
-              reference_number: `PAYMOB-${txId}`,
-              status: 'completed',
-              description: `شحن رصيد فوري عبر Paymob (${txId})`,
-            },
-            { onConflict: 'id' }
-          );
-        } else if (purpose === 'booking' && apartmentId && apartmentId !== 'none') {
-          await sb.from('bookings').upsert(
-            {
-              id: `bk_paymob_${txId}`,
-              apartment_id: apartmentId,
-              apartment_title: 'حجز موثق عبر Paymob',
-              tenant_id: userId || 'guest',
-              landlord_id: 'verified_owner',
-              total_rent_egp: amountEgp,
-              escrow_amount_egp: amountEgp,
-              status: 'escrow_paid',
-              payment_method: obj?.source_data?.type === 'wallet' ? 'mobile_wallet' : 'card_meeza',
-              reference_number: `PAYMOB-${txId}`,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'id' }
-          );
+            await sb.from('wallet_transactions').upsert(
+              {
+                id: `tx_paymob_${txId}`,
+                wallet_id: walletId,
+                user_id: userId,
+                type: 'deposit',
+                amount_egp: amountEgp,
+                payment_method: payMethod,
+                reference_number: `PAYMOB-${txId}`,
+                status: 'confirmed',
+                confirmed_at: new Date().toISOString(),
+                description: `شحن رصيد فوري عبر Paymob (${txId})`,
+              },
+              { onConflict: 'id' }
+            );
+          } else if (purpose === 'booking' && apartmentId && apartmentId !== 'none') {
+            const bookingRef = paymobOrderId || `PAYMOB-${txId}`;
+            await sb.from('bookings').upsert(
+              {
+                id: `bk_paymob_${txId}`,
+                apartment_id: apartmentId,
+                apartment_title: 'حجز موثق عبر Paymob',
+                tenant_id: userId || 'guest',
+                landlord_id: 'verified_owner',
+                total_rent_egp: amountEgp,
+                escrow_amount_egp: amountEgp,
+                commission_amount_egp: amountEgp,
+                status: 'escrow_paid',
+                payment_method: payMethod,
+                reference_number: `PAYMOB-${txId}`,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'id' }
+            );
+
+            // Sync matching pending payment record in `public.payments` to confirmed
+            if (userId && userId !== 'guest') {
+              await sb
+                .from('payments')
+                .update({
+                  status: 'confirmed',
+                  booking_status: 'escrow_paid',
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('user_id', userId)
+                .eq('apartment_id', apartmentId)
+                .in('status', ['pending_verification', 'pending_approval']);
+            }
+            if (bookingRef) {
+              await sb
+                .from('payments')
+                .update({
+                  status: 'confirmed',
+                  booking_status: 'escrow_paid',
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('reference_code', bookingRef);
+            }
+          }
+        } else if (!isPending) {
+          // Failed, cancelled, voided, or refunded transaction -> mark matching pending records rejected/cancelled
+          if (purpose === 'booking' && userId && userId !== 'guest' && apartmentId && apartmentId !== 'none') {
+            await sb
+              .from('payments')
+              .update({
+                status: 'rejected',
+                booking_status: 'cancelled',
+                updated_at: new Date().toISOString(),
+              })
+              .eq('user_id', userId)
+              .eq('apartment_id', apartmentId)
+              .in('status', ['pending_verification', 'pending_approval']);
+
+            await sb
+              .from('bookings')
+              .update({
+                status: 'cancelled',
+                updated_at: new Date().toISOString(),
+              })
+              .eq('tenant_id', userId)
+              .eq('apartment_id', apartmentId)
+              .in('status', ['awaiting_payment', 'pending_approval']);
+          }
         }
       }
 

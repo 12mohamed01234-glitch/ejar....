@@ -120,11 +120,13 @@ export const LeafletLocationPicker: React.FC<LeafletLocationPickerProps> = ({
     if (q.length < 2) return;
     setSearching(true);
     setSearchError(null);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
     try {
       const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=eg&limit=5&accept-language=${lang}&q=${encodeURIComponent(
         q
       )}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) throw new Error('Search failed');
       const data: SearchHit[] = await res.json();
       setResults(Array.isArray(data) ? data : []);
@@ -138,9 +140,10 @@ export const LeafletLocationPicker: React.FC<LeafletLocationPickerProps> = ({
       }
     } catch {
       setSearchError(
-        t('تعذر البحث حالياً، يمكنك الضغط مباشرة على الخريطة لتحديد الموقع.', 'Search unavailable right now, click directly on the map.')
+        t('تعذر البحث حالياً أو الشبكة بطيئة، يمكنك الضغط مباشرة على الخريطة لتحديد الموقع.', 'Search unavailable or timed out, click directly on the map.')
       );
     } finally {
+      window.clearTimeout(timeoutId);
       setSearching(false);
     }
   };

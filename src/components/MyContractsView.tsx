@@ -169,6 +169,7 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
   const [draftMonthlyText, setDraftMonthlyText] = useState<string>('15000');
   const [draftDailyText, setDraftDailyText] = useState<string>('0');
   const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Favorites Unit Comparison State (up to 3 units)
@@ -479,6 +480,8 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
   };
 
   const handleLandlordApproveRequest = async (req: RentalRequestRecord) => {
+    if (busyActionId) return;
+    setBusyActionId(req.id);
     const actorName = (currentUser.displayName?.trim() || 'مالك العقار').slice(0, 80);
     const safeActor = actorName.length >= 2 ? actorName : 'مالك العقار';
     const notifId = buildNotificationId('ntf_l_ap');
@@ -520,6 +523,8 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
           'Could not approve rental request right now. Please verify your session and retry.'
         )
       );
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -527,6 +532,8 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
     req: RentalRequestRecord,
     byRole: 'tenant' | 'landlord'
   ) => {
+    if (busyActionId) return;
+    setBusyActionId(req.id);
     const actorName = (currentUser.displayName?.trim() || 'مستخدم إيجار').slice(0, 80);
     const safeActor = actorName.length >= 2 ? actorName : 'مستخدم إيجار';
 
@@ -598,10 +605,14 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
           'Could not cancel rental request right now. Please retry.'
         )
       );
+    } finally {
+      setBusyActionId(null);
     }
   };
 
   const handleConfirmKeyHandover = async (booking: BookingRecord) => {
+    if (busyActionId) return;
+    setBusyActionId(booking.id);
     setActionError(null);
     try {
       const batch = writeBatch(db);
@@ -629,6 +640,8 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
           'Could not confirm key handover right now. Please try again.'
         )
       );
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -1379,10 +1392,13 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                         {bk.status === 'escrow_paid' && (
                           <button
                             type="button"
+                            disabled={busyActionId === bk.id}
                             onClick={() => handleConfirmKeyHandover(bk)}
-                            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg whitespace-nowrap"
+                            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg whitespace-nowrap"
                           >
-                            {t('تأكيد استلام المفتاح ومطابقة الوحدة', 'Confirm Key Handover')}
+                            {busyActionId === bk.id
+                              ? t('جاري التأكيد...', 'Confirming...')
+                              : t('تأكيد استلام المفتاح ومطابقة الوحدة', 'Confirm Key Handover')}
                           </button>
                         )}
                         <button
@@ -1425,7 +1441,11 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
               </button>
             </div>
 
-            {userPayments.length === 0 ? (
+            {loadingPayments && userPayments.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                {t('جاري تحميل سجل المعاملات والإيصالات...', 'Loading payment transactions...')}
+              </p>
+            ) : userPayments.length === 0 ? (
               <p className="text-xs text-slate-500">
                 {t(
                   'لا توجد معاملات دفع أو طلبات تحويل مسجلة باسم حسابك في Supabase حتى الآن.',
@@ -1717,18 +1737,22 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                       {req.status === 'pending_approval' && (
                         <button
                           type="button"
+                          disabled={busyActionId === req.id}
                           onClick={() => handleLandlordApproveRequest(req)}
-                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg whitespace-nowrap"
+                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg whitespace-nowrap"
                         >
-                          {t('موافقة وإشعار المستأجر للدفع', 'Approve & Notify Tenant')}
+                          {busyActionId === req.id
+                            ? t('جاري الاعتماد...', 'Approving...')
+                            : t('موافقة وإشعار المستأجر للدفع', 'Approve & Notify Tenant')}
                         </button>
                       )}
                       {(req.status === 'pending_approval' ||
                         req.status === 'awaiting_payment') && (
                         <button
                           type="button"
+                          disabled={busyActionId === req.id}
                           onClick={() => handleCancelRentalRequest(req, 'landlord')}
-                          className="px-3 py-2 bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg whitespace-nowrap"
+                          className="px-3 py-2 bg-rose-50 text-rose-700 border border-rose-200 disabled:opacity-50 text-xs font-semibold rounded-lg whitespace-nowrap"
                         >
                           {t('إلغاء الطلب', 'Decline / Cancel')}
                         </button>

@@ -42,6 +42,12 @@ export default async function handler(
     const email = String(body?.email || '').trim().toLowerCase();
     const password = String(body?.password || '');
 
+    if (!process.env.PLATFORM_ADMIN_PASSWORD && process.env.VITE_PLATFORM_ADMIN_PASSWORD) {
+      console.warn(
+        '[Security Notice] VITE_PLATFORM_ADMIN_PASSWORD is deprecated. Move this secret to server-only PLATFORM_ADMIN_PASSWORD in Vercel.'
+      );
+    }
+
     const adminEmail = (
       process.env.PLATFORM_ADMIN_EMAIL ||
       process.env.VITE_PLATFORM_ADMIN_EMAIL ||

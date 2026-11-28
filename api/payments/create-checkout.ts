@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createClient } from '@supabase/supabase-js';
 
 interface CheckoutRequestBody {
   purpose?: 'booking' | 'wallet_deposit' | 'listing_commission';
@@ -11,6 +12,8 @@ interface CheckoutRequestBody {
   userPhone?: string;
   apartmentId?: string;
   apartmentTitle?: string;
+  rentalUnit?: 'month' | 'day' | 'student_bed';
+  bedsBooked?: number;
 }
 
 async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<CheckoutRequestBody> {
@@ -62,7 +65,7 @@ export default async function handler(
 
   try {
     const body = await readJsonBody(req);
-    const amountEgp = Math.round(Number(body.amountEgp) || 0);
+    let amountEgp = Math.round(Number(body.amountEgp) || 0);
     const paymentMethod = body.paymentMethod || 'card_meeza';
     const purpose = body.purpose || 'booking';
 
@@ -74,6 +77,51 @@ export default async function handler(
     }
     if (!Number.isFinite(amountEgp) || amountEgp < 1 || amountEgp > 5_000_000) {
       return sendJson(res, 400, { error: 'المبلغ يجب أن يكون بين 1 و 5,000,000 جنيه مصري' });
+    }
+
+    // Server-side price & commission verification against Supabase `public.apartments`
+    if ((purpose === 'booking' || purpose === 'listing_commission') && body.apartmentId) {
+      const supabaseUrl =
+        process.env.SUPABASE_URL?.trim() || process.env.VITE_SUPABASE_URL?.trim() || '';
+      const supabaseKey =
+        process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+        process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+        '';
+      if (supabaseUrl && supabaseKey) {
+        try {
+          const sb = createClient(supabaseUrl, supabaseKey);
+          const { data: apt } = await sb
+            .from('apartments')
+            .select('category, monthly_rent_egp, daily_rate_egp, student_beds_count, student_price_per_bed_egp, commission_rate_pct')
+            .eq('id', body.apartmentId)
+            .maybeSingle();
+
+          if (apt) {
+            const isHotel = apt.category === 'hotel_room';
+            const reqUnit = body.rentalUnit === 'day' && !isHotel ? 'month' : (body.rentalUnit || 'month');
+            const beds = Math.max(1, Math.min(Number(apt.student_beds_count) || 1, Math.round(Number(body.bedsBooked) || 1)));
+            const unitPrice =
+              reqUnit === 'day' && isHotel && Number(apt.daily_rate_egp) > 0
+                ? Number(apt.daily_rate_egp)
+                : reqUnit === 'student_bed' && Number(apt.student_price_per_bed_egp) > 0
+                  ? Number(apt.student_price_per_bed_egp) * beds
+                  : Number(apt.monthly_rent_egp) || 0;
+            const ratePct = Math.max(0, Math.min(100, Math.round(Number(apt.commission_rate_pct) || 10)));
+            const serverExpectedEgp = Math.round(unitPrice * (ratePct / 100));
+
+            if (serverExpectedEgp > 0 && amountEgp < serverExpectedEgp - 2) {
+              return sendJson(res, 400, {
+                error: 'قيمة الدفع المرسلة أقل من المبلغ المعتمد للوحدة في قاعدة البيانات.',
+              });
+            }
+            if (serverExpectedEgp > 0) {
+              amountEgp = serverExpectedEgp;
+            }
+          }
+        } catch (dbErr) {
+          console.warn('[create-checkout] Server price lookup skipped:', dbErr);
+        }
+      }
     }
 
     const merchantInstaPayAddress =

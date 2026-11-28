@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   ApartmentRecord,
@@ -50,39 +50,59 @@ export const InteractiveLeafletMap: React.FC<InteractiveLeafletMapProps> = ({
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const heatmapLayerRef = useRef<L.LayerGroup | null>(null);
+  const [mapLoadError, setMapLoadError] = useState(false);
 
   // Initialize Map
   useEffect(() => {
     if (!containerRef.current || mapInstanceRef.current) return;
 
-    const map = L.map(containerRef.current, {
-      center: [28.8, 31.0], // Egypt Overview
-      zoom: 6,
-      minZoom: 5,
-      maxZoom: 18,
-      zoomControl: true,
-      attributionControl: false,
-    });
+    try {
+      const map = L.map(containerRef.current, {
+        center: [28.8, 31.0], // Egypt Overview
+        zoom: 6,
+        minZoom: 5,
+        maxZoom: 18,
+        zoomControl: true,
+        attributionControl: false,
+      });
 
-    // High quality, 100% free OpenStreetMap tiles with zero API key requirement & zero watermark
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© OpenStreetMap contributors',
-    }).addTo(map);
+      // High quality, 100% free OpenStreetMap tiles with zero API key requirement & zero watermark
+      const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap contributors',
+      });
 
-    markersLayerRef.current = L.layerGroup().addTo(map);
-    heatmapLayerRef.current = L.layerGroup().addTo(map);
-    mapInstanceRef.current = map;
+      let tileFailures = 0;
+      tileLayer.on('tileerror', () => {
+        tileFailures += 1;
+        if (tileFailures >= 3) {
+          setMapLoadError(true);
+        }
+      });
+      tileLayer.on('load', () => {
+        tileFailures = 0;
+        setMapLoadError(false);
+      });
 
-    // Ensure map tiles recalculate bounds properly on initial layout
-    setTimeout(() => {
-      map.invalidateSize();
-    }, 200);
+      tileLayer.addTo(map);
 
-    return () => {
-      map.remove();
-      mapInstanceRef.current = null;
-    };
+      markersLayerRef.current = L.layerGroup().addTo(map);
+      heatmapLayerRef.current = L.layerGroup().addTo(map);
+      mapInstanceRef.current = map;
+
+      // Ensure map tiles recalculate bounds properly on initial layout
+      setTimeout(() => {
+        map.invalidateSize();
+      }, 200);
+
+      return () => {
+        map.remove();
+        mapInstanceRef.current = null;
+      };
+    } catch (err) {
+      console.error('[InteractiveLeafletMap] Map initialization failed:', err);
+      setMapLoadError(true);
+    }
   }, []);
 
   // Handle Camera FlyTo Target
@@ -202,7 +222,6 @@ export const InteractiveLeafletMap: React.FC<InteractiveLeafletMapProps> = ({
 
   return (
     <div
-      ref={containerRef}
       className="w-full h-full relative"
       style={{
         zIndex: 0,
@@ -210,6 +229,27 @@ export const InteractiveLeafletMap: React.FC<InteractiveLeafletMapProps> = ({
         overflow: 'hidden',
         minHeight: '260px',
       }}
-    />
+    >
+      <div ref={containerRef} className="w-full h-full" style={{ minHeight: '260px' }} />
+      {mapLoadError && (
+        <div className="absolute top-3 inset-x-3 z-[400] bg-amber-50/95 border border-amber-300 text-amber-950 rounded-xl px-3 py-2 text-xs font-semibold flex items-center justify-between gap-2 shadow-sm">
+          <span>
+            {lang === 'ar'
+              ? 'تعذر تحميل بعض مربعات الخريطة بسبب بطء الشبكة — يمكنك تصفح الوحدات من القائمة كالمعتاد.'
+              : 'Map tiles are taking longer to load due to slow network — you can browse units from the list normally.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setMapLoadError(false);
+              mapInstanceRef.current?.invalidateSize();
+            }}
+            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-bold hover:bg-amber-100 shrink-0"
+          >
+            {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+          </button>
+        </div>
+      )}
+    </div>
   );
 };

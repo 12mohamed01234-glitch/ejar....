@@ -797,12 +797,15 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
   const baseFilteredWithoutAdvanced = useMemo(() => {
     const rawMin = minPriceInput.trim() !== '' ? Number(minPriceInput) : null;
     const rawMax = maxPriceInput.trim() !== '' ? Number(maxPriceInput) : null;
-    const hasMin = rawMin !== null && !Number.isNaN(rawMin);
-    const hasMax = rawMax !== null && !Number.isNaN(rawMax);
-    const minVal = hasMin && hasMax ? Math.min(rawMin, rawMax) : rawMin;
-    const maxVal = hasMin && hasMax ? Math.max(rawMin, rawMax) : rawMax;
+    const hasMin = rawMin !== null && Number.isFinite(rawMin) && rawMin >= 0;
+    const hasMax = rawMax !== null && Number.isFinite(rawMax) && rawMax >= 0;
+    const minVal = hasMin && hasMax ? Math.min(rawMin, rawMax) : hasMin ? rawMin : null;
+    const maxVal = hasMin && hasMax ? Math.max(rawMin, rawMax) : hasMax ? rawMax : null;
 
     return apartments.filter((apt) => {
+      if (apt.availabilityStatus === 'rented') {
+        return false;
+      }
       if (selectedCategory !== 'all' && apt.category !== selectedCategory) {
         return false;
       }
@@ -811,18 +814,18 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
       }
 
       if (priceBasis === 'daily') {
-        if (apt.dailyRateEgp <= 0) return false;
-        if (minVal !== null && !Number.isNaN(minVal) && apt.dailyRateEgp < minVal) {
+        if (apt.category !== 'hotel_room' || apt.dailyRateEgp <= 0) return false;
+        if (minVal !== null && apt.dailyRateEgp < minVal) {
           return false;
         }
-        if (maxVal !== null && !Number.isNaN(maxVal) && apt.dailyRateEgp > maxVal) {
+        if (maxVal !== null && apt.dailyRateEgp > maxVal) {
           return false;
         }
       } else if (minVal !== null || maxVal !== null) {
-        if (minVal !== null && !Number.isNaN(minVal) && apt.monthlyRentEgp < minVal) {
+        if (minVal !== null && apt.monthlyRentEgp < minVal) {
           return false;
         }
-        if (maxVal !== null && !Number.isNaN(maxVal) && apt.monthlyRentEgp > maxVal) {
+        if (maxVal !== null && apt.monthlyRentEgp > maxVal) {
           return false;
         }
       }
@@ -995,15 +998,16 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
     };
 
     for (const apt of apartments) {
+      if (apt.availabilityStatus === 'rented') continue;
       if (selectedGovernorate !== 'all' && apt.governorate !== selectedGovernorate) continue;
 
       if (priceBasis === 'daily') {
-        if (apt.dailyRateEgp <= 0) continue;
-        if (minVal !== null && !Number.isNaN(minVal) && apt.dailyRateEgp < minVal) continue;
-        if (maxVal !== null && !Number.isNaN(maxVal) && apt.dailyRateEgp > maxVal) continue;
+        if (apt.category !== 'hotel_room' || apt.dailyRateEgp <= 0) continue;
+        if (minVal !== null && Number.isFinite(minVal) && apt.dailyRateEgp < minVal) continue;
+        if (maxVal !== null && Number.isFinite(maxVal) && apt.dailyRateEgp > maxVal) continue;
       } else if (minVal !== null || maxVal !== null) {
-        if (minVal !== null && !Number.isNaN(minVal) && apt.monthlyRentEgp < minVal) continue;
-        if (maxVal !== null && !Number.isNaN(maxVal) && apt.monthlyRentEgp > maxVal) continue;
+        if (minVal !== null && Number.isFinite(minVal) && apt.monthlyRentEgp < minVal) continue;
+        if (maxVal !== null && Number.isFinite(maxVal) && apt.monthlyRentEgp > maxVal) continue;
       }
 
       if (selectedBedrooms !== 'all') {
@@ -1192,9 +1196,8 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
     return (
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className={`${
-          compact ? 'bg-slate-50/90 border border-slate-200 rounded-lg p-2 space-y-1.5' : 'space-y-1.5'
-        }`}
+        className={`${compact ? 'bg-slate-50/90 border border-slate-200 rounded-lg p-2 space-y-1.5' : 'space-y-1.5'
+          }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1210,11 +1213,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 type="button"
                 onClick={() => handlePriceBasisChange('monthly')}
                 aria-pressed={priceBasis === 'monthly'}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${
-                  priceBasis === 'monthly'
-                    ? 'bg-blue-700 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${priceBasis === 'monthly'
+                  ? 'bg-blue-700 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 {t('شهري', 'Monthly')}
               </button>
@@ -1222,11 +1224,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 type="button"
                 onClick={() => handlePriceBasisChange('daily')}
                 aria-pressed={priceBasis === 'daily'}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${
-                  priceBasis === 'daily'
-                    ? 'bg-blue-700 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap ${priceBasis === 'daily'
+                  ? 'bg-blue-700 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
                 {t('يومي', 'Daily')}
               </button>
@@ -1283,9 +1284,8 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 : t('الحد الأدنى للإيجار الشهري', 'Minimum Monthly Rent')
             }
             onChange={(e) => handleSliderMinChange(Number(e.target.value))}
-            className={`dual-range-input absolute inset-x-0 w-full h-8 m-0 ${
-              minThumbOnTop ? 'z-30' : 'z-10'
-            }`}
+            className={`dual-range-input absolute inset-x-0 w-full h-8 m-0 ${minThumbOnTop ? 'z-30' : 'z-10'
+              }`}
           />
 
           <input
@@ -1520,9 +1520,8 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
       <div
         aria-live="polite"
         style={{ height: `${pullOffsetPx}px` }}
-        className={`overflow-hidden flex items-center justify-center ${
-          isDraggingPull ? 'transition-none' : 'transition-[height] duration-200 ease-out'
-        }`}
+        className={`overflow-hidden flex items-center justify-center ${isDraggingPull ? 'transition-none' : 'transition-[height] duration-200 ease-out'
+          }`}
       >
         {pullPhase !== 'idle' && (
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-white border border-slate-200 shadow-xs text-xs font-semibold text-slate-800 whitespace-nowrap">
@@ -1620,11 +1619,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
           <button
             type="button"
             onClick={() => setIsAdvancedFilterOpen(true)}
-            className={`h-10 px-4 rounded-xl border text-xs font-bold transition-all inline-flex items-center justify-center gap-2 shrink-0 ${
-              advancedFilterActiveCount > 0
-                ? 'bg-blue-50 text-blue-800 border-blue-300 shadow-2xs'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-            }`}
+            className={`h-10 px-4 rounded-xl border text-xs font-bold transition-all inline-flex items-center justify-center gap-2 shrink-0 ${advancedFilterActiveCount > 0
+              ? 'bg-blue-50 text-blue-800 border-blue-300 shadow-2xs'
+              : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+              }`}
           >
             <SlidersHorizontal className="w-4 h-4 text-blue-700 shrink-0" />
             <span>{t('فلترة متقدمة', 'Filters')}</span>
@@ -1663,11 +1661,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
               key={cat}
               type="button"
               onClick={() => handleCategorySelect(cat)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap shrink-0 shadow-2xs ${
-                isActive
-                  ? 'bg-blue-700 text-white border-blue-700 shadow-xs'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all whitespace-nowrap shrink-0 shadow-2xs ${isActive
+                ? 'bg-blue-700 text-white border-blue-700 shadow-xs'
+                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                }`}
             >
               <span className={isActive ? 'text-white' : 'text-blue-700'}>
                 {cat === 'all' && <Sparkles className="w-3.5 h-3.5" />}
@@ -1679,9 +1676,8 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
               </span>
               <span>{cat === 'all' ? t('كل التصنيفات', 'All') : categoryLabel(cat)}</span>
               <span
-                className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
+                className={`text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
               >
                 {formatNumber(count)}
               </span>
@@ -1708,11 +1704,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('auto')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                viewMode === 'auto'
-                  ? 'bg-white text-blue-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${viewMode === 'auto'
+                ? 'bg-white text-blue-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
               <span>{t('عرض ذكي', 'Smart View')}</span>
@@ -1721,11 +1716,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('split_map')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                viewMode === 'split_map'
-                  ? 'bg-white text-blue-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${viewMode === 'split_map'
+                ? 'bg-white text-blue-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <MapIcon className="w-3.5 h-3.5" />
               <span>{t('خريطة + شبكة', 'Map + Grid')}</span>
@@ -1734,11 +1728,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('compact_grid')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                viewMode === 'compact_grid'
-                  ? 'bg-white text-blue-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${viewMode === 'compact_grid'
+                ? 'bg-white text-blue-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <Grid3x3 className="w-3.5 h-3.5" />
               <span>{t('شبكة متراصة', 'Grid')}</span>
@@ -1750,11 +1743,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
             type="button"
             onClick={handleToggleHeatmap}
             aria-pressed={heatmapEnabled}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors whitespace-nowrap shrink-0 ${
-              heatmapEnabled
-                ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
-                : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'
-            }`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors whitespace-nowrap shrink-0 ${heatmapEnabled
+              ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
+              : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'
+              }`}
           >
             <Flame className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{t('الخريطة الحرارية', 'Heatmap')}</span>
@@ -1765,11 +1757,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
             <button
               type="button"
               onClick={() => setFilterByMapBounds((prev) => !prev)}
-              className={`hidden sm:inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                filterByMapBounds
-                  ? 'bg-blue-700 text-white border-blue-700'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
+              className={`hidden sm:inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${filterByMapBounds
+                ? 'bg-blue-700 text-white border-blue-700'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
             >
               {t(`داخل الخريطة (${formatNumber(inMapViewportApartments.length)})`, `In Bounds (${formatNumber(inMapViewportApartments.length)})`)}
             </button>
@@ -1832,18 +1823,16 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                     <button
                       type="button"
                       onClick={() => handlePriceBasisChange('monthly')}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
-                        priceBasis === 'monthly' ? 'bg-blue-700 text-white' : 'text-slate-600'
-                      }`}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-colors ${priceBasis === 'monthly' ? 'bg-blue-700 text-white' : 'text-slate-600'
+                        }`}
                     >
                       {t('شهري', 'Monthly')}
                     </button>
                     <button
                       type="button"
                       onClick={() => handlePriceBasisChange('daily')}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-colors ${
-                        priceBasis === 'daily' ? 'bg-blue-700 text-white' : 'text-slate-600'
-                      }`}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-colors ${priceBasis === 'daily' ? 'bg-blue-700 text-white' : 'text-slate-600'
+                        }`}
                     >
                       {t('يومي', 'Daily')}
                     </button>
@@ -1919,11 +1908,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                         setSelectedPinId(null);
                         setActiveClusterKey(null);
                       }}
-                      className={`h-9 rounded-xl text-xs font-semibold font-mono border transition-all ${
-                        selectedBedrooms === opt.val
-                          ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
-                          : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
-                      }`}
+                      className={`h-9 rounded-xl text-xs font-semibold font-mono border transition-all ${selectedBedrooms === opt.val
+                        ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1953,11 +1941,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                         setSelectedPinId(null);
                         setActiveClusterKey(null);
                       }}
-                      className={`h-9 px-1 rounded-xl text-[11px] font-semibold border transition-all ${
-                        selectedFurnishing === opt.val
-                          ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
-                          : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
-                      }`}
+                      className={`h-9 px-1 rounded-xl text-[11px] font-semibold border transition-all ${selectedFurnishing === opt.val
+                        ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1987,11 +1974,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                           setSelectedPinId(null);
                           setActiveClusterKey(null);
                         }}
-                        className={`h-9 rounded-xl text-xs font-semibold font-mono border transition-all ${
-                          minBathrooms === opt.val
-                            ? 'bg-blue-700 text-white border-blue-700'
-                            : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
-                        }`}
+                        className={`h-9 rounded-xl text-xs font-semibold font-mono border transition-all ${minBathrooms === opt.val
+                          ? 'bg-blue-700 text-white border-blue-700'
+                          : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
                       >
                         {opt.label}
                       </button>
@@ -2032,11 +2018,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                       setSelectedPinId(null);
                       setActiveClusterKey(null);
                     }}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${
-                      verifiedOnly
-                        ? 'bg-emerald-50 border-emerald-400 text-emerald-900 ring-2 ring-emerald-500/20'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                    }`}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${verifiedOnly
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900 ring-2 ring-emerald-500/20'
+                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
                   >
                     <ShieldCheck className={`w-4 h-4 ${verifiedOnly ? 'text-emerald-600' : 'text-slate-400'}`} />
                     <span>{t('موثق الملكية فقط', 'Verified Only')}</span>
@@ -2049,11 +2034,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                       setSelectedPinId(null);
                       setActiveClusterKey(null);
                     }}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${
-                      requirePrivateGarage
-                        ? 'bg-blue-50 border-blue-400 text-blue-900 ring-2 ring-blue-500/20'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                    }`}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${requirePrivateGarage
+                      ? 'bg-blue-50 border-blue-400 text-blue-900 ring-2 ring-blue-500/20'
+                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
                   >
                     <Car className={`w-4 h-4 ${requirePrivateGarage ? 'text-blue-600' : 'text-slate-400'}`} />
                     <span>{t('جراج خاص', 'Garage')}</span>
@@ -2066,11 +2050,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                       setSelectedPinId(null);
                       setActiveClusterKey(null);
                     }}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${
-                      requireGardenOrRoof
-                        ? 'bg-emerald-50 border-emerald-400 text-emerald-900 ring-2 ring-emerald-500/20'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                    }`}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${requireGardenOrRoof
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900 ring-2 ring-emerald-500/20'
+                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
                   >
                     <Trees className={`w-4 h-4 ${requireGardenOrRoof ? 'text-emerald-600' : 'text-slate-400'}`} />
                     <span>{t('حديقة أو روف', 'Garden/Roof')}</span>
@@ -2083,11 +2066,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                       setSelectedPinId(null);
                       setActiveClusterKey(null);
                     }}
-                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${
-                      requireVirtualTour
-                        ? 'bg-purple-50 border-purple-400 text-purple-900 ring-2 ring-purple-500/20'
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                    }`}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all ${requireVirtualTour
+                      ? 'bg-purple-50 border-purple-400 text-purple-900 ring-2 ring-purple-500/20'
+                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
                   >
                     <Compass className={`w-4 h-4 ${requireVirtualTour ? 'text-purple-600' : 'text-slate-400'}`} />
                     <span>{t('جولة 360°', '360° Tour')}</span>
@@ -2178,8 +2160,8 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 <span className="font-bold text-rose-700">
                   {governorateDemandRows[0]?.completedCount > 0
                     ? `${govLabel(governorateDemandRows[0].name)} (${formatNumber(
-                        governorateDemandRows[0].completedCount
-                      )})`
+                      governorateDemandRows[0].completedCount
+                    )})`
                     : t('بانتظار أول عقد مكتمل', 'Awaiting 1st completion')}
                 </span>
               </div>
@@ -2234,11 +2216,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => setHeatmapScope(tab.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${active
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
                   >
                     {tab.label}
                   </button>
@@ -2251,22 +2232,20 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 <button
                   type="button"
                   onClick={() => setHeatmapRadiusMode('focused')}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    heatmapRadiusMode === 'focused'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${heatmapRadiusMode === 'focused'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   {t('نطاق أحياء دقيق', 'District Focus')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setHeatmapRadiusMode('wide')}
-                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    heatmapRadiusMode === 'wide'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${heatmapRadiusMode === 'wide'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   {t('انتشار محافظات واسع', 'Wide Spread')}
                 </button>
@@ -2275,11 +2254,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
               <button
                 type="button"
                 onClick={() => setShowMapPinsInHeatmap((prev) => !prev)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                  showMapPinsInHeatmap
-                    ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    : 'bg-slate-900 text-white border-slate-900'
-                }`}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${showMapPinsInHeatmap
+                  ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  : 'bg-slate-900 text-white border-slate-900'
+                  }`}
               >
                 {showMapPinsInHeatmap ? (
                   <>
@@ -2410,11 +2388,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                     key={row.name}
                     type="button"
                     onClick={() => handleGovernorateSelect(row.name)}
-                    className={`p-2 rounded-lg border text-start transition-colors space-y-1.5 ${
-                      isSelectedGov
-                        ? 'border-blue-600 bg-blue-50/40'
-                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
-                    }`}
+                    className={`p-2 rounded-lg border text-start transition-colors space-y-1.5 ${isSelectedGov
+                      ? 'border-blue-600 bg-blue-50/40'
+                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                      }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-1.5 min-w-0 truncate">
@@ -2466,9 +2443,8 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
         {/* Interactive Map Panel */}
         {showMapPanel && (
           <div
-            className={`${
-              isZoomedOut ? 'lg:col-span-4' : 'lg:col-span-5'
-            } lg:sticky lg:top-20 transition-all`}
+            className={`${isZoomedOut ? 'lg:col-span-4' : 'lg:col-span-5'
+              } lg:sticky lg:top-20 transition-all`}
           >
             <div
               data-map-canvas-inner="true"
@@ -2485,9 +2461,8 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-white/90 hover:bg-white backdrop-blur-xs border border-slate-200/80 text-[10px] font-semibold text-slate-700 shadow-2xs whitespace-nowrap"
                 >
                   <RefreshCw
-                    className={`w-2.5 h-2.5 text-blue-700 ${
-                      pullPhase === 'refreshing' ? 'animate-spin' : ''
-                    }`}
+                    className={`w-2.5 h-2.5 text-blue-700 ${pullPhase === 'refreshing' ? 'animate-spin' : ''
+                      }`}
                   />
                   <span>
                     {t('اسحب الخريطة للأسفل للتحديث', 'Pull down map to refresh')}
@@ -2564,133 +2539,129 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 )}
               </div>
 
-                  {/* On-Map Compact Quick Amenity & Verification Filter Popover */}
-                  {isMapFilterPopoverOpen && (
-                    <div
-                      onPointerDown={(e) => e.stopPropagation()}
-                      className="pointer-events-auto bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl p-2.5 shadow-lg max-w-sm space-y-2"
+              {/* On-Map Compact Quick Amenity & Verification Filter Popover */}
+              {isMapFilterPopoverOpen && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="pointer-events-auto bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl p-2.5 shadow-lg max-w-sm space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                    <span className="text-xs font-bold text-slate-900">
+                      {t(
+                        'تصفية السعر والتوثيق والمرافق على الخريطة',
+                        'On-Map Price, Verification & Amenity Filters'
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsMapFilterPopoverOpen(false)}
+                      aria-label={t('إغلاق', 'Close')}
+                      className="p-0.5 text-slate-400 hover:text-slate-700"
                     >
-                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
-                        <span className="text-xs font-bold text-slate-900">
-                          {t(
-                            'تصفية السعر والتوثيق والمرافق على الخريطة',
-                            'On-Map Price, Verification & Amenity Filters'
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setIsMapFilterPopoverOpen(false)}
-                          aria-label={t('إغلاق', 'Close')}
-                          className="p-0.5 text-slate-400 hover:text-slate-700"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
 
-                      {renderPriceRangeSlider(true)}
+                  {renderPriceRangeSlider(true)}
 
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={verifiedOnly}
-                          onClick={() => {
-                            setVerifiedOnly((prev) => !prev);
-                            setSelectedPinId(null);
-                            setActiveClusterKey(null);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
-                            verifiedOnly
-                              ? 'bg-emerald-700 text-white border-emerald-700'
-                              : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
-                          }`}
-                        >
-                          <ShieldCheck className="w-3 h-3 shrink-0" />
-                          <span>{t('موثق فقط', 'Verified Only')}</span>
-                        </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={verifiedOnly}
+                      onClick={() => {
+                        setVerifiedOnly((prev) => !prev);
+                        setSelectedPinId(null);
+                        setActiveClusterKey(null);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${verifiedOnly
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                        }`}
+                    >
+                      <ShieldCheck className="w-3 h-3 shrink-0" />
+                      <span>{t('موثق فقط', 'Verified Only')}</span>
+                    </button>
 
-                        <button
-                          type="button"
-                          aria-pressed={requirePrivateGarage}
-                          onClick={() => {
-                            setRequirePrivateGarage((prev) => !prev);
-                            setSelectedPinId(null);
-                            setActiveClusterKey(null);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                            requirePrivateGarage
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          <Car className="w-3 h-3 shrink-0" />
-                          <span>{t('جراج خاص', 'Private Garage')}</span>
-                        </button>
+                    <button
+                      type="button"
+                      aria-pressed={requirePrivateGarage}
+                      onClick={() => {
+                        setRequirePrivateGarage((prev) => !prev);
+                        setSelectedPinId(null);
+                        setActiveClusterKey(null);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${requirePrivateGarage
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                        }`}
+                    >
+                      <Car className="w-3 h-3 shrink-0" />
+                      <span>{t('جراج خاص', 'Private Garage')}</span>
+                    </button>
 
-                        <button
-                          type="button"
-                          aria-pressed={requireGardenOrRoof}
-                          onClick={() => {
-                            setRequireGardenOrRoof((prev) => !prev);
-                            setSelectedPinId(null);
-                            setActiveClusterKey(null);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                            requireGardenOrRoof
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          <Trees className="w-3 h-3 shrink-0" />
-                          <span>{t('حديقة / روف', 'Garden / Roof')}</span>
-                        </button>
+                    <button
+                      type="button"
+                      aria-pressed={requireGardenOrRoof}
+                      onClick={() => {
+                        setRequireGardenOrRoof((prev) => !prev);
+                        setSelectedPinId(null);
+                        setActiveClusterKey(null);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${requireGardenOrRoof
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                        }`}
+                    >
+                      <Trees className="w-3 h-3 shrink-0" />
+                      <span>{t('حديقة / روف', 'Garden / Roof')}</span>
+                    </button>
 
-                        <button
-                          type="button"
-                          aria-pressed={requireVirtualTour}
-                          onClick={() => {
-                            setRequireVirtualTour((prev) => !prev);
-                            setSelectedPinId(null);
-                            setActiveClusterKey(null);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                            requireVirtualTour
-                              ? 'bg-blue-700 text-white border-blue-700'
-                              : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          <Compass className="w-3 h-3 shrink-0" />
-                          <span>{t('جولة 360°', '360° Tour')}</span>
-                        </button>
-                      </div>
+                    <button
+                      type="button"
+                      aria-pressed={requireVirtualTour}
+                      onClick={() => {
+                        setRequireVirtualTour((prev) => !prev);
+                        setSelectedPinId(null);
+                        setActiveClusterKey(null);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap ${requireVirtualTour
+                        ? 'bg-blue-700 text-white border-blue-700'
+                        : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                        }`}
+                    >
+                      <Compass className="w-3 h-3 shrink-0" />
+                      <span>{t('جولة 360°', '360° Tour')}</span>
+                    </button>
+                  </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
-                        <span className="font-mono tabular-nums font-bold text-blue-700">
-                          {t(
-                            `${formatNumber(filteredApartments.length)} وحدة مطابقة`,
-                            `${formatNumber(filteredApartments.length)} matching units`
-                          )}
-                        </span>
-                        {advancedFilterActiveCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVerifiedOnly(false);
-                              setRequirePrivateGarage(false);
-                              setRequireGardenOrRoof(false);
-                              setRequireVirtualTour(false);
-                              setRequireDailyBooking(false);
-                              setMinBathrooms('all');
-                              setMinAreaSqmInput('');
-                            }}
-                            className="font-semibold text-slate-600 hover:text-slate-900 underline"
-                          >
-                            {t('مسح فلاتر المرافق', 'Clear Amenity Filters')}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                  <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                    <span className="font-mono tabular-nums font-bold text-blue-700">
+                      {t(
+                        `${formatNumber(filteredApartments.length)} وحدة مطابقة`,
+                        `${formatNumber(filteredApartments.length)} matching units`
+                      )}
+                    </span>
+                    {advancedFilterActiveCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVerifiedOnly(false);
+                          setRequirePrivateGarage(false);
+                          setRequireGardenOrRoof(false);
+                          setRequireVirtualTour(false);
+                          setRequireDailyBooking(false);
+                          setMinBathrooms('all');
+                          setMinAreaSqmInput('');
+                        }}
+                        className="font-semibold text-slate-600 hover:text-slate-900 underline"
+                      >
+                        {t('مسح فلاتر المرافق', 'Clear Amenity Filters')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Floating Thermal Intensity Scale Legend inside Map */}
               {heatmapEnabled &&
@@ -2898,21 +2869,20 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 const isUltraDenseMobile = isMobileViewport && mobileCols === 3;
                 const distanceKm = activeDestination
                   ? calculateDistanceKm(
-                      activeDestination.lat,
-                      activeDestination.lng,
-                      apt.lat,
-                      apt.lng
-                    )
+                    activeDestination.lat,
+                    activeDestination.lng,
+                    apt.lat,
+                    apt.lng
+                  )
                   : null;
 
                 return (
                   <article
                     key={apt.id}
-                    className={`bg-white border rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-300 min-w-0 group hover:-translate-y-0.5 ${
-                      isHighlighted
-                        ? 'border-blue-600 ring-2 ring-blue-600/20 shadow-md'
-                        : 'border-slate-200/90 hover:border-slate-300 hover:shadow-md'
-                    }`}
+                    className={`bg-white border rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-300 min-w-0 group hover:-translate-y-0.5 ${isHighlighted
+                      ? 'border-blue-600 ring-2 ring-blue-600/20 shadow-md'
+                      : 'border-slate-200/90 hover:border-slate-300 hover:shadow-md'
+                      }`}
                   >
                     {/* Modern Image Container with Frosted Floating Controls */}
                     <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden">
@@ -2956,11 +2926,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                           }}
                           aria-label={t('تنبيه انخفاض السعر', 'Price Drop Alert')}
                           title={t('تنبيه انخفاض السعر', 'Price Drop Alert')}
-                          className={`w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border shadow-xs transition-colors ${
-                            isAlertOn
-                              ? 'bg-amber-500 text-white border-amber-400'
-                              : 'bg-white/90 hover:bg-white border-white/80 text-slate-700'
-                          }`}
+                          className={`w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border shadow-xs transition-colors ${isAlertOn
+                            ? 'bg-amber-500 text-white border-amber-400'
+                            : 'bg-white/90 hover:bg-white border-white/80 text-slate-700'
+                            }`}
                         >
                           {isAlertOn ? (
                             <BellRing className="w-3.5 h-3.5" />
@@ -2977,11 +2946,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                             onToggleFavorite(apt);
                           }}
                           aria-label={t('حفظ في المفضلة', 'Save to Favorites')}
-                          className={`w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border shadow-xs transition-colors ${
-                            isFav
-                              ? 'bg-rose-500 text-white border-rose-400'
-                              : 'bg-white/90 hover:bg-white border-white/80 text-slate-700'
-                          }`}
+                          className={`w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-md border shadow-xs transition-colors ${isFav
+                            ? 'bg-rose-500 text-white border-rose-400'
+                            : 'bg-white/90 hover:bg-white border-white/80 text-slate-700'
+                            }`}
                         >
                           <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-white' : ''}`} />
                         </button>

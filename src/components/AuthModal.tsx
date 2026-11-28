@@ -55,6 +55,7 @@ export interface UserAccountData {
   photoUrl?: string;
   isLandlordVerified: boolean;
   isTenantVerified: boolean;
+  isAdmin?: boolean;
   createdAtMs: number;
 }
 

@@ -516,6 +516,7 @@ export const TenantLandlordChatModal: React.FC<TenantLandlordChatModalProps> = (
 
   const handleSendMessage = async (e?: React.FormEvent, presetBody?: string) => {
     if (e) e.preventDefault();
+    if (sending) return;
     setErrorMsg(null);
 
     if (!currentUser) {

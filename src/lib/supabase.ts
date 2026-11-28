@@ -153,11 +153,16 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
+export const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_AVATAR_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+
 /**
  * Universal Supabase Storage Upload Helper
- * Uploads images (compressed), videos, or PDFs directly to Supabase Storage
- * and returns the real public CDN URL via getPublicUrl.
- * Throws a descriptive error (and logs to console.error) if upload fails — never silently falls back to Base64.
+ * - Validates file size & allowed MIME/extension before upload (blocks SVG/HTML/executables).
+ * - Compresses raster images and uploads directly to Supabase Storage.
+ * - Uses Signed URLs for the private `kyc-documents` bucket and Public URLs for `apartments` / `avatars`.
+ * - Throws a descriptive error (and logs to console.error) if upload fails — never silently falls back to Base64.
  */
 export async function uploadSupabaseFile(
   bucket: StorageBucketName | string,
@@ -179,18 +184,49 @@ export async function uploadSupabaseFile(
   const fileName = file instanceof File ? file.name : '';
   const mime = (options?.contentType || file.type || '').toLowerCase();
   const isVideo =
-    mime.startsWith('video/') || /\.(mp4|webm|ogg|mov|mkv|avi|m4v)$/i.test(fileName);
-  const isPdfOrDoc =
-    mime === 'application/pdf' || /\.(pdf|doc|docx)$/i.test(fileName);
-  const isSvg = mime.includes('svg') || /\.svg$/i.test(fileName);
+    mime.startsWith('video/') || /\.(mp4|webm|ogg|mov|m4v)$/i.test(fileName);
+  const isPdf =
+    mime === 'application/pdf' || /\.pdf$/i.test(fileName);
+  const isSvgOrUnsafe =
+    mime.includes('svg') ||
+    mime.includes('html') ||
+    mime.includes('javascript') ||
+    /\.(svg|html?|js|mjs|exe|bat|sh)$/i.test(fileName);
   const isRasterImage =
     !isVideo &&
-    !isPdfOrDoc &&
-    !isSvg &&
+    !isPdf &&
+    !isSvgOrUnsafe &&
     (mime.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|heic|avif)$/i.test(fileName));
 
+  if (isSvgOrUnsafe || (!isRasterImage && !isPdf && !isVideo)) {
+    const typeErr = new Error('نوع الملف غير مدعوم. يُسمح فقط بالصور (JPG/PNG/WebP) أو PDF للمستندات.');
+    console.error('[Supabase Storage Type Blocked]', { bucket, fileName, mime });
+    throw typeErr;
+  }
+
+  if (isPdf && bucket !== STORAGE_BUCKETS.KYC_DOCUMENTS) {
+    throw new Error('ملفات PDF مسموحة فقط في مستندات التوثيق وإثباتات التحويل.');
+  }
+
+  if (isVideo && bucket !== STORAGE_BUCKETS.APARTMENTS) {
+    throw new Error('ملفات الفيديو مسموحة فقط في إعلانات الوحدات العقارية.');
+  }
+
+  const maxBytes =
+    bucket === STORAGE_BUCKETS.AVATARS
+      ? MAX_AVATAR_UPLOAD_BYTES
+      : isVideo
+        ? MAX_VIDEO_UPLOAD_BYTES
+        : MAX_IMAGE_UPLOAD_BYTES;
+  if (file.size > maxBytes) {
+    const maxMb = Math.round(maxBytes / (1024 * 1024));
+    const sizeErr = new Error(`حجم الملف يتجاوز الحد الأقصى المسموح (${maxMb} ميجابايت).`);
+    console.error('[Supabase Storage Size Blocked]', { bucket, size: file.size, maxBytes });
+    throw sizeErr;
+  }
+
   let uploadBlob: Blob = file;
-  let contentType = mime || (isVideo ? 'video/mp4' : isPdfOrDoc ? 'application/pdf' : 'application/octet-stream');
+  let contentType = mime || (isVideo ? 'video/mp4' : isPdf ? 'application/pdf' : 'image/jpeg');
 
   if (isRasterImage) {
     const compressed = await compressImageBlob(
@@ -217,6 +253,35 @@ export async function uploadSupabaseFile(
   }
 
   const storedPath = uploadData?.path || cleanPath;
+
+  // Private KYC bucket: issue a Signed URL instead of a Public URL
+  if (bucket === STORAGE_BUCKETS.KYC_DOCUMENTS) {
+    const { data: signedData, error: signedError } = await supabase.storage
+      .from(bucket)
+      .createSignedUrl(storedPath, 60 * 60 * 24 * 365);
+
+    if (signedError || !signedData?.signedUrl) {
+      console.warn('[Supabase Storage createSignedUrl fallback]:', signedError);
+      const { data: fallbackPublic } = supabase.storage.from(bucket).getPublicUrl(storedPath);
+      if (!fallbackPublic?.publicUrl) {
+        throw new Error(`تعذر إصدار رابط موقّع للملف المرفوع في (${bucket})`);
+      }
+      return {
+        publicUrl: fallbackPublic.publicUrl,
+        path: storedPath,
+        error: null,
+        isFallback: false,
+      };
+    }
+
+    return {
+      publicUrl: signedData.signedUrl,
+      path: storedPath,
+      error: null,
+      isFallback: false,
+    };
+  }
+
   const { data: urlData } = supabase.storage.from(bucket).getPublicUrl(storedPath);
   if (!urlData?.publicUrl) {
     const urlError = new Error(`تعذر استخراج الرابط العام للملف المرفوع في (${bucket})`);
@@ -230,6 +295,22 @@ export async function uploadSupabaseFile(
     error: null,
     isFallback: false,
   };
+}
+
+/**
+ * Generates a fresh short-lived Signed URL for an existing file in the private `kyc-documents` bucket.
+ */
+export async function getPrivateKycSignedUrl(
+  storedPath: string,
+  expiresInSeconds = 3600
+): Promise<string | null> {
+  if (!storedPath) return null;
+  const clean = storedPath.replace(/^\/+/, '');
+  const { data, error } = await supabase.storage
+    .from(STORAGE_BUCKETS.KYC_DOCUMENTS)
+    .createSignedUrl(clean, expiresInSeconds);
+  if (error || !data?.signedUrl) return null;
+  return data.signedUrl;
 }
 
 /**
@@ -364,6 +445,7 @@ export async function getSupabaseProfile(userId: string): Promise<UserAccountDat
       photoUrl: data.photo_url || undefined,
       isLandlordVerified: Boolean(data.is_landlord_verified),
       isTenantVerified: Boolean(data.is_tenant_verified),
+      isAdmin: Boolean(data.is_admin),
       createdAtMs: new Date(data.created_at).getTime(),
     };
 
@@ -397,6 +479,7 @@ export async function getSupabaseProfileByEmail(email: string): Promise<UserAcco
       photoUrl: data.photo_url || undefined,
       isLandlordVerified: Boolean(data.is_landlord_verified),
       isTenantVerified: Boolean(data.is_tenant_verified),
+      isAdmin: Boolean(data.is_admin),
       createdAtMs: new Date(data.created_at).getTime(),
     };
   } catch {
@@ -926,6 +1009,7 @@ export async function createSupabaseBooking(record: BookingRecord): Promise<Book
     record.unitPriceEgp || record.monthlyRentEgp || record.totalRentEgp,
     record.commissionRatePct || VALIDATION_LIMITS.DEFAULT_COMMISSION_PCT
   );
+  const verifiedOnlineDue = firstMonthPricing.onlineDueTotalEgp || record.escrowAmountEgp;
   const row = {
     id: record.id,
     apartment_id: record.apartmentId,
@@ -935,9 +1019,9 @@ export async function createSupabaseBooking(record: BookingRecord): Promise<Book
     landlord_id: record.landlordId,
     rental_unit: record.rentalUnit,
     units_count: record.unitsCount,
-    total_rent_egp: record.totalRentEgp,
-    escrow_amount_egp: record.escrowAmountEgp || firstMonthPricing.onlineDueTotalEgp,
-    commission_amount_egp: record.commissionAmountEgp || firstMonthPricing.onlineDueTotalEgp,
+    total_rent_egp: record.unitPriceEgp || record.monthlyRentEgp || record.totalRentEgp,
+    escrow_amount_egp: verifiedOnlineDue,
+    commission_amount_egp: verifiedOnlineDue,
     status: record.status || 'escrow_paid',
     payment_method: record.paymentMethod,
     reference_number: record.paymentReference || '',

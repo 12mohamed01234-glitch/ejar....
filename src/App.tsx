@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
@@ -46,7 +46,6 @@ import {
   OperationType,
   PLATFORM_ADMIN_EMAIL,
   isPlatformAdminEmail,
-  PLATFORM_ADMIN_PASSWORD,
   probePublicFirestoreConnection,
   publicDb,
   TOKEN_SERVICE_CONSOLE_URL,
@@ -95,22 +94,57 @@ import {
 import { useI18n } from './lib/i18n';
 import { EjarLogo } from './components/EjarLogo';
 import { EgyptMapExplorer } from './components/EgyptMapExplorer';
-import { ListApartmentWizard } from './components/ListApartmentWizard';
-import { ApartmentDetailModal } from './components/ApartmentDetailModal';
-import { EscrowCheckoutModal } from './components/EscrowCheckoutModal';
-import { MyContractsView } from './components/MyContractsView';
-import { PlatformAdminConsole } from './components/PlatformAdminConsole';
-import { TenantReviewModal } from './components/TenantReviewModal';
-import { TenantLandlordChatModal } from './components/TenantLandlordChatModal';
-import { TenantWalletModal } from './components/TenantWalletModal';
-import { LandlordKycModal } from './components/LandlordKycModal';
 import { AuthModal, UserAccountData } from './components/AuthModal';
-import { UserProfileModal } from './components/UserProfileModal';
-import { TenantVerificationModal, TenantVerificationData } from './components/TenantVerificationModal';
-import { KycVerificationPage, KycVerificationData } from './components/KycVerificationPage';
-import { PublicProfilePage, PublicProfileUser } from './components/PublicProfilePage';
-import { NotificationsInboxModal } from './components/NotificationsInboxModal';
-import { LegalPolicyModal, PolicyType } from './components/LegalPolicyModal';
+import type { TenantVerificationData } from './components/TenantVerificationModal';
+import type { KycVerificationData } from './components/KycVerificationPage';
+import type { PublicProfileUser } from './components/PublicProfilePage';
+import type { PolicyType } from './components/LegalPolicyModal';
+
+const ListApartmentWizard = lazy(() =>
+  import('./components/ListApartmentWizard').then((m) => ({ default: m.ListApartmentWizard }))
+);
+const ApartmentDetailModal = lazy(() =>
+  import('./components/ApartmentDetailModal').then((m) => ({ default: m.ApartmentDetailModal }))
+);
+const EscrowCheckoutModal = lazy(() =>
+  import('./components/EscrowCheckoutModal').then((m) => ({ default: m.EscrowCheckoutModal }))
+);
+const MyContractsView = lazy(() =>
+  import('./components/MyContractsView').then((m) => ({ default: m.MyContractsView }))
+);
+const PlatformAdminConsole = lazy(() =>
+  import('./components/PlatformAdminConsole').then((m) => ({ default: m.PlatformAdminConsole }))
+);
+const TenantReviewModal = lazy(() =>
+  import('./components/TenantReviewModal').then((m) => ({ default: m.TenantReviewModal }))
+);
+const TenantLandlordChatModal = lazy(() =>
+  import('./components/TenantLandlordChatModal').then((m) => ({ default: m.TenantLandlordChatModal }))
+);
+const TenantWalletModal = lazy(() =>
+  import('./components/TenantWalletModal').then((m) => ({ default: m.TenantWalletModal }))
+);
+const LandlordKycModal = lazy(() =>
+  import('./components/LandlordKycModal').then((m) => ({ default: m.LandlordKycModal }))
+);
+const UserProfileModal = lazy(() =>
+  import('./components/UserProfileModal').then((m) => ({ default: m.UserProfileModal }))
+);
+const TenantVerificationModal = lazy(() =>
+  import('./components/TenantVerificationModal').then((m) => ({ default: m.TenantVerificationModal }))
+);
+const KycVerificationPage = lazy(() =>
+  import('./components/KycVerificationPage').then((m) => ({ default: m.KycVerificationPage }))
+);
+const PublicProfilePage = lazy(() =>
+  import('./components/PublicProfilePage').then((m) => ({ default: m.PublicProfilePage }))
+);
+const NotificationsInboxModal = lazy(() =>
+  import('./components/NotificationsInboxModal').then((m) => ({ default: m.NotificationsInboxModal }))
+);
+const LegalPolicyModal = lazy(() =>
+  import('./components/LegalPolicyModal').then((m) => ({ default: m.LegalPolicyModal }))
+);
 import {
   supabase,
   fetchSupabaseApartments,
@@ -358,6 +392,34 @@ export function App() {
     window.addEventListener('ejar_warnings_updated', syncWarnings);
     return () => window.removeEventListener('ejar_warnings_updated', syncWarnings);
   }, []);
+
+  // Handle Paymob redirect callback query params (?payment_status=success|failed)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const status = params.get('payment_status');
+      const order = params.get('order');
+      if (status === 'success') {
+        setToastBanner(
+          order
+            ? `تم تأكيد عملية الدفع عبر Paymob بنجاح (مرجع الطلب: ${order}) ✓`
+            : 'تم تأكيد عملية الدفع عبر Paymob بنجاح ✓'
+        );
+      } else if (status === 'failed') {
+        setToastBanner(
+          'تعذر إتمام الدفع عبر Paymob أو تم إلغاء العملية — لم يتم خصم أي مبلغ، ويمكنك المحاولة مجدداً.'
+        );
+      }
+      if (status) {
+        params.delete('payment_status');
+        params.delete('order');
+        params.delete('tx');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {}
+  }, []);
   const [myTenantChatThreads, setMyTenantChatThreads] = useState<ChatThreadRecord[]>([]);
   const [myLandlordChatThreads, setMyLandlordChatThreads] = useState<ChatThreadRecord[]>([]);
 
@@ -565,6 +627,7 @@ export function App() {
   }, []);
 
   const isAdmin = Boolean(
+    userAccountData?.isAdmin === true ||
     (currentUser?.email && isPlatformAdminEmail(currentUser.email)) ||
     (userAccountData?.email && isPlatformAdminEmail(userAccountData.email))
   );
@@ -3254,6 +3317,14 @@ export function App() {
               />
             )}
 
+            <Suspense
+              fallback={
+                <div className="max-w-md mx-auto my-12 p-6 text-center text-xs font-semibold text-slate-500">
+                  {t('جاري تحميل القسم...', 'Loading section...')}
+                </div>
+              }
+            >
+
             {activeTab === 'list_unit' && (
               <ListApartmentWizard
                 currentUser={effectiveUser}
@@ -3465,6 +3536,7 @@ export function App() {
                 }}
               />
             )}
+            </Suspense>
           </main>
 
           {/* Architectural Footer */}
@@ -3513,6 +3585,7 @@ export function App() {
             </div>
           </footer>
 
+          <Suspense fallback={null}>
           <LegalPolicyModal
             policyType={legalModalOpen}
             onClose={() => setLegalModalOpen(null)}
@@ -4167,6 +4240,7 @@ export function App() {
               </div>
             </div>
           )}
+            </Suspense>
         </div>
     </FirestoreErrorBoundary>
   );

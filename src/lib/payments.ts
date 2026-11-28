@@ -60,6 +60,8 @@ export async function createRealPaymobCheckout(params: {
   userPhone?: string;
   apartmentId?: string;
   apartmentTitle?: string;
+  rentalUnit?: 'month' | 'day' | 'student_bed';
+  bedsBooked?: number;
 }): Promise<CreateCheckoutResponse> {
   try {
     const res = await fetch('/api/payments/create-checkout', {

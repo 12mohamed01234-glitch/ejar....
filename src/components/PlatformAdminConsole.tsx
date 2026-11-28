@@ -96,11 +96,13 @@ import {
   convertFromEgp,
   getCategoryCommissionPct,
   normalizeNumericInput,
+  PaymentTransactionRecord,
   snapRentToMultipleOf10,
   snapToMultipleOf10,
 } from '../lib/validation';
 import { useI18n } from '../lib/i18n';
 import {
+  supabase,
   deleteSupabaseApartment,
   updateSupabaseApartmentVerificationStatus,
   updateSupabaseApartmentDetails,
@@ -108,6 +110,7 @@ import {
   saveSupabasePlatformSettings,
   broadcastSupabasePlatformSettings,
   updateSupabaseKycStatus,
+  updateSupabasePaymentStatus,
   getSupabaseProfile,
   banSupabaseUser,
   unbanSupabaseUser,
@@ -368,6 +371,10 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
   );
   const [editDraft, setEditDraft] = useState<ListingEditDraft | null>(null);
   const [savingListingId, setSavingListingId] = useState<string | null>(null);
+  const [savingKycUserId, setSavingKycUserId] = useState<string | null>(null);
+  const [pendingPayments, setPendingPayments] = useState<PaymentTransactionRecord[]>([]);
+  const [loadingPendingPayments, setLoadingPendingPayments] = useState(false);
+  const [confirmingPaymentId, setConfirmingPaymentId] = useState<string | null>(null);
   const [confirmDeleteAptId, setConfirmDeleteAptId] = useState<string | null>(null);
   const [inspectedDossier, setInspectedDossier] = useState<LegalDossierRecord | null>(null);
 
@@ -1854,17 +1861,44 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
 
   const handleSaveAllRatesAndSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsePct = (txt: string, fallback: number) =>
-      clampCommissionInt(
-        txt.trim() !== '' && !Number.isNaN(Number(txt)) ? Number(txt) : undefined,
-        fallback
-      );
-    const parsedCommission = parsePct(commissionText, VALIDATION_LIMITS.DEFAULT_COMMISSION_PCT);
-    const parsedFamily = parsePct(familyCommissionText, parsedCommission);
-    const parsedWholeHouse = parsePct(wholeHouseCommissionText, parsedCommission);
-    const parsedHotel = parsePct(hotelCommissionText, parsedCommission);
-    const parsedFactory = parsePct(factoryCommissionText, parsedCommission);
-    const parsedStudent = parsePct(studentCommissionText, parsedCommission);
+    if (savingSettings) return;
+    setErrorFeedback(null);
+
+    const validatePctInput = (txt: string, labelAr: string, labelEn: string): number | null => {
+      if (txt.trim() === '') {
+        setErrorFeedback(t(`يرجى إدخال نسبة ${labelAr} (من 0 إلى 50%).`, `Please enter a valid ${labelEn} % (0-50%).`));
+        return null;
+      }
+      const num = Number(txt);
+      if (!Number.isFinite(num) || num < 0 || num > 50) {
+        setErrorFeedback(
+          t(
+            `نسبة ${labelAr} غير صالحة — يجب أن تكون بين 0% و 50%.`,
+            `Invalid ${labelEn} rate — must be between 0% and 50%.`
+          )
+        );
+        return null;
+      }
+      return Math.round(num);
+    };
+
+    const parsedCommission = validatePctInput(commissionText, 'العمولة الافتراضية', 'default commission');
+    const parsedFamily = parsedCommission !== null ? validatePctInput(familyCommissionText, 'الشقق', 'apartments') : null;
+    const parsedWholeHouse = parsedFamily !== null ? validatePctInput(wholeHouseCommissionText, 'المنازل الكاملة', 'whole houses') : null;
+    const parsedHotel = parsedWholeHouse !== null ? validatePctInput(hotelCommissionText, 'الفندقي', 'hotel rooms') : null;
+    const parsedFactory = parsedHotel !== null ? validatePctInput(factoryCommissionText, 'المصانع', 'factories') : null;
+    const parsedStudent = parsedFactory !== null ? validatePctInput(studentCommissionText, 'سكن الطلاب', 'student housing') : null;
+
+    if (
+      parsedCommission === null ||
+      parsedFamily === null ||
+      parsedWholeHouse === null ||
+      parsedHotel === null ||
+      parsedFactory === null ||
+      parsedStudent === null
+    ) {
+      return;
+    }
 
     const parsedEscrowFee = Number(escrowFeeText) || 0;
     const parsedDiscount = Number(discountText) || 0;
@@ -2421,6 +2455,7 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
     apt: ApartmentRecord,
     decision: 'verified' | 'rejected'
   ) => {
+    if (savingListingId === apt.id) return;
     setSavingListingId(apt.id);
     try {
       const isShowcase = SHOWCASE_APARTMENTS.some((s) => s.id === apt.id);
@@ -2835,10 +2870,90 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
     }
   };
 
+  const loadAdminPendingPayments = async () => {
+    setLoadingPendingPayments(true);
+    try {
+      const { data, error } = await supabase
+        .from('payments')
+        .select('*')
+        .eq('status', 'pending_verification')
+        .eq('is_demo', false)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (!error && Array.isArray(data)) {
+        setPendingPayments(
+          data.map((r: Record<string, unknown>) => ({
+            id: String(r.id || ''),
+            referenceCode: String(r.reference_code || ''),
+            userId: String(r.user_id || ''),
+            userDisplayName: String(r.user_display_name || 'مستأجر'),
+            landlordId: String(r.landlord_id || ''),
+            landlordDisplayName: String(r.landlord_display_name || 'مالك العقار'),
+            apartmentId: String(r.apartment_id || ''),
+            apartmentTitle: String(r.apartment_title || 'وحدة عقارية'),
+            bookingId: r.booking_id ? String(r.booking_id) : undefined,
+            amountEgp: Number(r.amount_egp) || 0,
+            totalRentEgp: Number(r.total_rent_egp) || 0,
+            landlordRemainingEgp: Number(r.landlord_remaining_egp) || 0,
+            paymentMethod: (r.payment_method as PaymentTransactionRecord['paymentMethod']) || 'instapay',
+            channelMode: (r.channel_mode as PaymentTransactionRecord['channelMode']) || 'manual_transfer',
+            status: (r.status as PaymentTransactionRecord['status']) || 'pending_verification',
+            bookingStatus: (r.booking_status as PaymentTransactionRecord['bookingStatus']) || 'pending_verification',
+            proofUrl: r.proof_url ? String(r.proof_url) : undefined,
+            payerReferenceNote: r.payer_reference_note ? String(r.payer_reference_note) : undefined,
+            isDemo: Boolean(r.is_demo ?? false),
+            createdAtMs: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
+            updatedAtMs: r.updated_at ? new Date(String(r.updated_at)).getTime() : Date.now(),
+          }))
+        );
+      }
+    } catch (err) {
+      console.warn('[Admin Console] Failed to load pending payments:', err);
+    } finally {
+      setLoadingPendingPayments(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAdminPendingPayments();
+  }, []);
+
+  const handlePendingPaymentDecision = async (
+    payment: PaymentTransactionRecord,
+    decision: 'confirmed' | 'rejected'
+  ) => {
+    if (confirmingPaymentId) return;
+    setConfirmingPaymentId(payment.id);
+    setErrorFeedback(null);
+    try {
+      await updateSupabasePaymentStatus(payment.id, {
+        status: decision,
+        bookingStatus: decision === 'confirmed' ? 'escrow_paid' : 'cancelled',
+        bookingId: payment.bookingId,
+      });
+      setPendingPayments((prev) => prev.filter((p) => p.id !== payment.id));
+      notifySuccess(
+        decision === 'confirmed'
+          ? t(`تم تأكيد التحويل المالي (${payment.referenceCode}) وتفعيل الحجز بنجاح.`, `Payment (${payment.referenceCode}) confirmed.`)
+          : t(`تم رفض التحويل (${payment.referenceCode}) وإلغاء الحجز المعلق.`, `Payment (${payment.referenceCode}) rejected.`)
+      );
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error
+          ? err.message
+          : t('تعذر تحديث حالة الدفع المعلق حالياً.', 'Could not update pending payment status.')
+      );
+    } finally {
+      setConfirmingPaymentId(null);
+    }
+  };
+
   const handleTenantKycDecision = async (
     userId: string,
     decision: 'verified' | 'rejected'
   ) => {
+    if (savingKycUserId) return;
+    setSavingKycUserId(userId);
     const note = (
       kycReviewNotes[userId]?.trim() ||
       (decision === 'verified'
@@ -2889,6 +3004,8 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
       setErrorFeedback(
         t('تعذر تحديث قرار توثيق الهوية حالياً.', 'Could not update KYC decision right now.')
       );
+    } finally {
+      setSavingKycUserId(null);
     }
   };
 
@@ -5181,15 +5298,19 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
                               </button>
                               <button
                                 type="button"
+                                disabled={savingKycUserId === u.userId}
                                 onClick={() => void handleTenantKycDecision(u.userId, 'verified')}
-                                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold"
+                                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold"
                               >
-                                {t('اعتماد الهوية', 'Approve KYC')}
+                                {savingKycUserId === u.userId
+                                  ? t('جاري التحديث...', 'Updating...')
+                                  : t('اعتماد الهوية', 'Approve KYC')}
                               </button>
                               <button
                                 type="button"
+                                disabled={savingKycUserId === u.userId}
                                 onClick={() => void handleTenantKycDecision(u.userId, 'rejected')}
-                                className="px-3 py-2 bg-amber-50 text-amber-900 border border-amber-200 rounded-lg text-xs font-bold"
+                                className="px-3 py-2 bg-amber-50 text-amber-900 border border-amber-200 disabled:opacity-50 rounded-lg text-xs font-bold"
                               >
                                 {t('رفض الهوية', 'Reject KYC')}
                               </button>
@@ -5254,6 +5375,96 @@ export const PlatformAdminConsole: React.FC<PlatformAdminConsoleProps> = ({
       {/* ===================================================================== */}
       {activeSection === 'moderation_and_contracts' && (
         <div className="space-y-6">
+          {/* Pending Manual Transfer / Payment Proofs Review (Supabase public.payments) */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="space-y-0.5">
+                <h2 className="text-base font-bold text-slate-900">
+                  {t(
+                    `مراجعة وتأكيد التحويلات والمدفوعات المعلقة (${formatNumber(pendingPayments.length)})`,
+                    `Pending Transfers & Payments Review (${formatNumber(pendingPayments.length)})`
+                  )}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {t(
+                    'راجع إثباتات التحويل المرفوعة من المستأجرين واعتمادها أو رفضها لتحديث حالة الحجز تلقائياً.',
+                    'Review uploaded transfer proofs and confirm or reject to update booking status.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loadingPendingPayments}
+                onClick={() => void loadAdminPendingPayments()}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 disabled:opacity-50"
+              >
+                {loadingPendingPayments ? t('جاري التحديث...', 'Refreshing...') : t('تحديث القائمة', 'Refresh')}
+              </button>
+            </div>
+
+            {loadingPendingPayments && pendingPayments.length === 0 ? (
+              <p className="text-xs text-slate-500 text-center py-4">
+                {t('جاري تحميل المدفوعات المعلقة...', 'Loading pending payments...')}
+              </p>
+            ) : pendingPayments.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                {t('لا توجد تحويلات أو مدفوعات معلقة بانتظار المراجعة حالياً.', 'No pending payments awaiting review.')}
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {pendingPayments.map((pm) => (
+                  <div
+                    key={pm.id}
+                    className="border border-amber-200 bg-amber-50/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-slate-900">{pm.referenceCode}</span>
+                        <span className="text-slate-500">· {pm.userDisplayName}</span>
+                        <span className="font-mono font-bold text-blue-700">
+                          {formatNumber(pm.amountEgp)} {t('ج.م', 'EGP')}
+                        </span>
+                      </div>
+                      <div className="font-bold text-slate-900">{pm.apartmentTitle}</div>
+                      {pm.payerReferenceNote && (
+                        <div className="font-mono text-slate-600">{t('مرجع المحوّل:', 'Payer Ref:')} {pm.payerReferenceNote}</div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {pm.proofUrl && (
+                        <a
+                          href={pm.proofUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 font-semibold text-blue-700"
+                        >
+                          {t('عرض الإثبات', 'View Proof')}
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        disabled={confirmingPaymentId === pm.id}
+                        onClick={() => void handlePendingPaymentDecision(pm, 'confirmed')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold"
+                      >
+                        {confirmingPaymentId === pm.id ? t('جاري التأكيد...', 'Confirming...') : t('تأكيد الدفع', 'Confirm')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={confirmingPaymentId === pm.id}
+                        onClick={() => void handlePendingPaymentDecision(pm, 'rejected')}
+                        className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 disabled:opacity-50 font-bold"
+                      >
+                        {t('رفض', 'Reject')}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* 0. Privacy-Gated Chat & Anti-Circumvention Moderation */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
