@@ -1500,3 +1500,51 @@ export async function upsertSupabaseElectronicContract(
     return { contract: updated, syncedToSupabase: false };
   }
 }
+
+export async function updateSupabaseApartmentAvailability(
+  apartmentId: string,
+  availabilityStatus: 'available' | 'reserved' | 'rented'
+): Promise<boolean> {
+  if (!apartmentId) return false;
+  try {
+    const { error } = await supabase
+      .from('apartments')
+      .update({
+        availability_status: availabilityStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', apartmentId);
+    if (error) {
+      console.warn('[Supabase Apartment Availability Notice]:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[Supabase Apartment Availability Fallback]:', err);
+    return false;
+  }
+}
+
+export async function updateSupabaseBookingStatus(
+  bookingId: string,
+  status: 'pending_approval' | 'awaiting_payment' | 'escrow_paid' | 'completed' | 'cancelled'
+): Promise<boolean> {
+  if (!bookingId) return false;
+  try {
+    const { error } = await supabase
+      .from('bookings')
+      .update({
+        status,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', bookingId);
+    if (error) {
+      console.warn('[Supabase Booking Status Notice]:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[Supabase Booking Status Fallback]:', err);
+    return false;
+  }
+}

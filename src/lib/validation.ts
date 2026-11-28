@@ -81,7 +81,7 @@ export type TenantCategory = 'family' | 'student' | 'corporate';
 
 export type FurnishingType = 'furnished' | 'semi_furnished' | 'unfurnished';
 export type VerificationStatus = 'pending_review' | 'verified' | 'rejected';
-export type AvailabilityStatus = 'available' | 'rented';
+export type AvailabilityStatus = 'available' | 'reserved' | 'rented';
 export type PaymentMethodType =
   | 'card_meeza'
   | 'instapay'

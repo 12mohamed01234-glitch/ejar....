@@ -66,10 +66,13 @@ import { ElectronicContractModal } from './ElectronicContractModal';
 import {
   fetchSupabaseLandlordPayments,
   fetchSupabaseUserPayments,
+  updateSupabaseApartmentAvailability,
+  updateSupabaseBookingStatus,
   updateSupabaseKycStatus,
   updateSupabasePaymentStatus,
   uploadSupabaseFile,
 } from '../lib/supabase';
+import type { AvailabilityStatus } from '../lib/validation';
 
 interface MyContractsViewProps {
   currentUser: User | null;
@@ -98,6 +101,7 @@ interface MyContractsViewProps {
   onRentApartment: (apt: ApartmentRecord, activeReq?: RentalRequestRecord) => void;
   onOpenChatForApartment: (apt: ApartmentRecord) => void;
   onOpenChatThread: (thread: ChatThreadRecord) => void;
+  onApartmentAvailabilityChanged?: (apartmentId: string, status: AvailabilityStatus) => void;
 }
 
 type ContractsSubTab =
@@ -135,6 +139,7 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
   onRentApartment,
   onOpenChatForApartment,
   onOpenChatThread,
+  onApartmentAvailabilityChanged,
 }) => {
   const {
     lang,
@@ -217,6 +222,16 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
         bookingStatus: 'completed',
         bookingId: payment.bookingId,
       });
+      await updateSupabaseApartmentAvailability(payment.apartmentId, 'rented');
+      try {
+        await updateDoc(doc(db, 'apartments', payment.apartmentId), {
+          availabilityStatus: 'rented',
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Secondary Firestore sync
+      }
+      onApartmentAvailabilityChanged?.(payment.apartmentId, 'rented');
       await loadSupabasePayments();
     } catch (err) {
       setActionError(
@@ -226,6 +241,68 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
       );
     } finally {
       setSettlingPaymentId(null);
+    }
+  };
+
+  const handleConfirmLandlordHandover = async (booking: BookingRecord) => {
+    if (busyActionId) return;
+    setBusyActionId(booking.id);
+    setActionError(null);
+    try {
+      await updateSupabaseBookingStatus(booking.id, 'completed');
+      await updateSupabaseApartmentAvailability(booking.apartmentId, 'rented');
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'bookings', booking.id), {
+          status: 'completed',
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'apartments', booking.apartmentId), {
+          availabilityStatus: 'rented',
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch {
+        // Secondary Firestore sync
+      }
+      onApartmentAvailabilityChanged?.(booking.apartmentId, 'rented');
+      await loadSupabasePayments();
+    } catch {
+      setActionError(
+        t(
+          'تعذر تأكيد تسليم الشقة حالياً. يرجى المحاولة مجدداً.',
+          'Could not confirm apartment handover right now. Please try again.'
+        )
+      );
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleRelistApartment = async (apt: ApartmentRecord) => {
+    if (busyActionId) return;
+    setBusyActionId(apt.id);
+    setActionError(null);
+    try {
+      await updateSupabaseApartmentAvailability(apt.id, 'available');
+      try {
+        await updateDoc(doc(db, 'apartments', apt.id), {
+          availabilityStatus: 'available',
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Secondary Firestore sync
+      }
+      onApartmentAvailabilityChanged?.(apt.id, 'available');
+    } catch {
+      setActionError(
+        t(
+          'تعذر إعادة عرض الوحدة للإيجار حالياً.',
+          'Could not relist apartment for rent right now.'
+        )
+      );
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -1811,13 +1888,30 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
-                          <div className="text-xs text-slate-500">
-                            {categorySingularLabel(apt.category)} · {govLabel(apt.governorate)} ·{' '}
-                            <span className="font-semibold text-slate-800">
-                              {apt.verificationStatus}
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <span>
+                              {categorySingularLabel(apt.category)} · {govLabel(apt.governorate)} ·{' '}
+                              <span className="font-semibold text-slate-800">
+                                {apt.verificationStatus}
+                              </span>
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                apt.availabilityStatus === 'rented'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : apt.availabilityStatus === 'reserved'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-blue-50 text-blue-800 border-blue-200'
+                              }`}
+                            >
+                              {apt.availabilityStatus === 'rented'
+                                ? t('مؤجرة ✓', 'Rented ✓')
+                                : apt.availabilityStatus === 'reserved'
+                                  ? t('محجوزة بانتظار التسليم', 'Reserved (Awaiting Handover)')
+                                  : t('متاحة للإيجار', 'Available')}
                             </span>
                           </div>
-                          <h4 className="text-sm font-bold text-slate-900">{apt.title}</h4>
+                          <h4 className="text-sm font-bold text-slate-900 mt-0.5">{apt.title}</h4>
                           <div className="text-xs font-mono tabular-nums text-blue-700 mt-0.5">
                             {formatNumber(apt.monthlyRentEgp)} {t('ج.م / شهر', 'EGP / mo')}
                             {apt.category === 'hotel_room' && apt.dailyRateEgp > 0 &&
@@ -1825,19 +1919,32 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isEditing) {
-                              setEditingPriceAptId(null);
-                            } else {
-                              setEditingPriceAptId(apt.id);
-                              setDraftMonthlyText(String(apt.monthlyRentEgp));
-                              setDraftDailyText(String(apt.dailyRateEgp || 0));
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 hover:bg-slate-50 rounded-lg text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
-                        >
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {(apt.availabilityStatus === 'rented' || apt.availabilityStatus === 'reserved') && (
+                            <button
+                              type="button"
+                              disabled={busyActionId === apt.id}
+                              onClick={() => void handleRelistApartment(apt)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-xs font-bold text-emerald-800 whitespace-nowrap"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${busyActionId === apt.id ? 'animate-spin' : ''}`} />
+                              <span>{t('إعادة عرضها للإيجار', 'Relist for Rent')}</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isEditing) {
+                                setEditingPriceAptId(null);
+                              } else {
+                                setEditingPriceAptId(apt.id);
+                                setDraftMonthlyText(String(apt.monthlyRentEgp));
+                                setDraftDailyText(String(apt.dailyRateEgp || 0));
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 hover:bg-slate-50 rounded-lg text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
+                          >
                           <Tag className="w-3.5 h-3.5 text-blue-700" />
                           <span>
                             {isEditing
@@ -1845,6 +1952,7 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                               : t('تعديل / تخفيض السعر', 'Update / Discount Price')}
                           </span>
                         </button>
+                        </div>
                       </div>
 
                       {isEditing && (
@@ -2055,10 +2163,25 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
                             {lb.paymentReference} · {lb.status}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono tabular-nums font-bold text-emerald-700">
                             +{formatNumber(lb.landlordNetEgp)} {t('ج.م', 'EGP')}
                           </span>
+                          {lb.status === 'escrow_paid' && (
+                            <button
+                              type="button"
+                              disabled={busyActionId === lb.id}
+                              onClick={() => void handleConfirmLandlordHandover(lb)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold rounded-lg whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>
+                                {busyActionId === lb.id
+                                  ? t('جاري التأكيد...', 'Confirming...')
+                                  : t('تم تسليم الشقة', 'Apartment Delivered')}
+                              </span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setActiveContractModal({ booking: lb, role: 'landlord' })}

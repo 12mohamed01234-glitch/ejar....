@@ -2017,6 +2017,8 @@ export function App() {
         return;
       }
       if (
+        apt.availabilityStatus !== 'reserved' &&
+        apt.availabilityStatus !== 'rented' &&
         !rentedDeletedIds.has(apt.id) &&
         !removedShowcaseSet.has(apt.id) &&
         !bannedListingOwnerIds.has(apt.ownerId)
@@ -3432,6 +3434,30 @@ export function App() {
                   }
                   setChatModalTarget({ apartment: matchedApt, thread });
                 }}
+                onApartmentAvailabilityChanged={(aptId, nextStatus) => {
+                  setVerifiedDbApartments((prev) =>
+                    prev.map((a) => (a.id === aptId ? { ...a, availabilityStatus: nextStatus } : a))
+                  );
+                  setMyDbApartments((prev) =>
+                    prev.map((a) => (a.id === aptId ? { ...a, availabilityStatus: nextStatus } : a))
+                  );
+                  setRentedDeletedIds((prev) => {
+                    const next = new Set(prev);
+                    if (nextStatus === 'available') {
+                      next.delete(aptId);
+                    } else {
+                      next.add(aptId);
+                    }
+                    return next;
+                  });
+                  showToast(
+                    nextStatus === 'rented'
+                      ? t('تم تأكيد تسليم الشقة وتحديث حالتها إلى مؤجرة ✓', 'Apartment handover confirmed — marked as rented ✓')
+                      : nextStatus === 'available'
+                        ? t('تمت إعادة عرض الوحدة للإيجار على الخريطة ✓', 'Apartment relisted as available on the map ✓')
+                        : t('تم تحديث حالة الوحدة إلى محجوزة ✓', 'Apartment marked as reserved ✓')
+                  );
+                }}
               />
             )}
 
@@ -3752,6 +3778,12 @@ export function App() {
             }}
             onApartmentRentedAndDeleted={(aptId) => {
               setRentedDeletedIds((prev) => new Set(prev).add(aptId));
+              setVerifiedDbApartments((prev) =>
+                prev.map((a) => (a.id === aptId ? { ...a, availabilityStatus: 'reserved' } : a))
+              );
+              setMyDbApartments((prev) =>
+                prev.map((a) => (a.id === aptId ? { ...a, availabilityStatus: 'reserved' } : a))
+              );
             }}
             onBookingCompleted={(txStatus) => {
               if (effectiveUser && checkoutApartment) {

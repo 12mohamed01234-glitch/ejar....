@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS public.apartments (
   virtual_tour_url TEXT,
   panorama_360_key TEXT DEFAULT 'none',
   verification_status TEXT NOT NULL CHECK (verification_status IN ('pending_review', 'verified', 'rejected')) DEFAULT 'verified',
-  availability_status TEXT NOT NULL CHECK (availability_status IN ('available', 'rented')) DEFAULT 'available',
+  availability_status TEXT NOT NULL CHECK (availability_status IN ('available', 'reserved', 'rented')) DEFAULT 'available',
   commission_rate_pct NUMERIC NOT NULL DEFAULT 10,
   amenities TEXT[] DEFAULT '{}',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

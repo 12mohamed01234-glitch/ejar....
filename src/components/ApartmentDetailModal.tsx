@@ -202,6 +202,8 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
         matchingTenantBooking.status === 'completed')) ||
     (currentUserUid && currentUserUid === apartment.ownerId)
   );
+  const isReservedOrRented =
+    apartment.availabilityStatus === 'reserved' || apartment.availabilityStatus === 'rented';
   const unlockedContact = resolveUnlockedApartmentContact(apartment, isBookedByCurrentUser);
 
   const showForeignBasePrice =
@@ -1522,13 +1524,23 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                 </ul>
 
                 <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onProceedToRent(apartment)}
-                    className="w-full py-3 px-4 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl transition-colors whitespace-nowrap"
-                  >
-                    {t('متابعة الحجز وبوابة الضمان', 'Proceed to Escrow & Booking')}
-                  </button>
+                  {isReservedOrRented ? (
+                    <div className="w-full py-3 px-4 bg-amber-50 border border-amber-200 text-amber-950 text-xs font-bold rounded-xl text-center">
+                      {apartment.availabilityStatus === 'rented'
+                        ? t('هذه الوحدة مؤجرة بالفعل ولا يمكن حجزها حالياً', 'This property is already rented and unavailable')
+                        : isBookedByCurrentUser
+                          ? t('تم حجز هذه الوحدة باسمك (بانتظار تسليم المفتاح وتوقيع العقد من «عقودي»)', 'Reserved under your account — complete contract & handover in My Contracts')
+                          : t('هذه الوحدة محجوزة لمستأجر آخر ولا يمكن الدفع عليها', 'This property is reserved by another tenant')}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onProceedToRent(apartment)}
+                      className="w-full py-3 px-4 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded-xl transition-colors whitespace-nowrap"
+                    >
+                      {t('متابعة الحجز وبوابة الضمان', 'Proceed to Escrow & Booking')}
+                    </button>
+                  )}
 
                   {currentUserUid && currentUserUid === apartment.ownerId ? (
                     <div className="w-full py-2.5 px-3 bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold rounded-xl text-center">
@@ -1537,7 +1549,7 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                         'Your listing — reply to tenants via Safe Chats in My Contracts'
                       )}
                     </div>
-                  ) : (
+                  ) : !isReservedOrRented || isBookedByCurrentUser ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -1562,7 +1574,7 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                           )}
                       </span>
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </div>
             </div>

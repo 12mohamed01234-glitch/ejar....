@@ -59,6 +59,7 @@ import {
 import {
   createSupabaseBooking,
   createSupabasePaymentTransaction,
+  updateSupabaseApartmentAvailability,
   uploadSupabaseFile,
 } from '../lib/supabase';
 import { useI18n } from '../lib/i18n';
@@ -845,6 +846,18 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
       }
 
       if (isConfirmedPaid) {
+        await updateSupabaseApartmentAvailability(apartment.id, 'reserved');
+        try {
+          const aptRef = doc(db, 'apartments', apartment.id);
+          const aptBatch = writeBatch(db);
+          aptBatch.update(aptRef, {
+            availabilityStatus: 'reserved',
+            updatedAt: serverTimestamp(),
+          });
+          await aptBatch.commit();
+        } catch {
+          // Non-blocking secondary sync
+        }
         onApartmentRentedAndDeleted(apartment.id);
       }
 
@@ -1313,13 +1326,13 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                   <span className="text-[11px] text-slate-500 block mt-0.5">
                     {activeRentalUnit === 'day'
                       ? t(
-                          `الدفع الأونلاين يخص تأكيد الليلة الأولى فقط (المدة المختارة: ${durationSummaryLabel})`,
-                          `Online payment confirms the 1st night only (Selected stay: ${durationSummaryLabel})`
-                        )
+                        `الدفع الأونلاين يخص تأكيد الليلة الأولى فقط (المدة المختارة: ${durationSummaryLabel})`,
+                        `Online payment confirms the 1st night only (Selected stay: ${durationSummaryLabel})`
+                      )
                       : t(
-                          `الدفع الأونلاين يخص تأكيد الشهر الأول فقط · مدة العقد المختارة: ${durationSummaryLabel}`,
-                          `Online payment confirms 1st month only · Selected lease duration: ${durationSummaryLabel}`
-                        )}
+                        `الدفع الأونلاين يخص تأكيد الشهر الأول فقط · مدة العقد المختارة: ${durationSummaryLabel}`,
+                        `Online payment confirms 1st month only · Selected lease duration: ${durationSummaryLabel}`
+                      )}
                   </span>
                 </div>
                 <span className="font-mono text-sm font-extrabold text-slate-900 shrink-0">
@@ -1448,11 +1461,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                       setGatewayPaymentRef(null);
                       setErrorMsg(null);
                     }}
-                    className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
-                      checkoutMode === 'paymob_live'
-                        ? 'bg-blue-50 border-blue-700 ring-2 ring-blue-600/25 shadow-sm'
-                        : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
-                    }`}
+                    className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${checkoutMode === 'paymob_live'
+                      ? 'bg-blue-50 border-blue-700 ring-2 ring-blue-600/25 shadow-sm'
+                      : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
+                      }`}
                   >
                     <div className="flex items-center justify-between w-full">
                       <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-100 text-blue-700">
@@ -1473,11 +1485,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                     setCheckoutMode('manual_transfer');
                     setErrorMsg(null);
                   }}
-                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
-                    checkoutMode === 'manual_transfer'
-                      ? 'bg-emerald-50 border-emerald-700 ring-2 ring-emerald-600/25 shadow-sm'
-                      : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
-                  }`}
+                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${checkoutMode === 'manual_transfer'
+                    ? 'bg-emerald-50 border-emerald-700 ring-2 ring-emerald-600/25 shadow-sm'
+                    : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
+                    }`}
                 >
                   <div className="flex items-center justify-between w-full">
                     <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700">
@@ -1497,11 +1508,10 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                     setCheckoutMode('wallet_balance');
                     setErrorMsg(null);
                   }}
-                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
-                    checkoutMode === 'wallet_balance'
-                      ? 'bg-indigo-50 border-indigo-700 ring-2 ring-indigo-600/25 shadow-sm'
-                      : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
-                  }`}
+                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${checkoutMode === 'wallet_balance'
+                    ? 'bg-indigo-50 border-indigo-700 ring-2 ring-indigo-600/25 shadow-sm'
+                    : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
+                    }`}
                 >
                   <div className="flex items-center justify-between w-full">
                     <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700">
@@ -1523,17 +1533,15 @@ export const EscrowCheckoutModal: React.FC<EscrowCheckoutModalProps> = ({
                     setCheckoutMode('booking_request');
                     setErrorMsg(null);
                   }}
-                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${
-                    checkoutMode === 'booking_request'
-                      ? 'bg-slate-900 border-slate-900 ring-2 ring-slate-900/20 shadow-sm text-white'
-                      : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70 text-slate-900'
-                  }`}
+                  className={`p-3.5 rounded-xl border text-start transition-all flex flex-col justify-between gap-2 min-h-[88px] ${checkoutMode === 'booking_request'
+                    ? 'bg-slate-900 border-slate-900 ring-2 ring-slate-900/20 shadow-sm text-white'
+                    : 'bg-white border-slate-300 hover:border-slate-400 hover:bg-slate-50/70 text-slate-900'
+                    }`}
                 >
                   <div className="flex items-center justify-between w-full">
                     <span
-                      className={`inline-flex items-center justify-center w-8 h-8 rounded-lg ${
-                        checkoutMode === 'booking_request' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700'
-                      }`}
+                      className={`inline-flex items-center justify-center w-8 h-8 rounded-lg ${checkoutMode === 'booking_request' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700'
+                        }`}
                     >
                       <FileCheck2 className="w-4 h-4" />
                     </span>
