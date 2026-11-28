@@ -45,6 +45,7 @@ import {
   LandlordVerificationRecord,
   normalizeNumericInput,
   PaymentMethodType,
+  VALIDATION_LIMITS,
 } from '../lib/validation';
 import { supabase, updateSupabaseKycStatus, uploadSupabaseFile, upsertSupabaseProfile } from '../lib/supabase';
 
@@ -424,8 +425,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         nationalIdNumber: nationalIdText,
         nationalIdFrontUrl: idFrontPhoto || undefined,
         nationalIdBackUrl: idBackPhoto || undefined,
-        isLandlordVerified: userData.role === 'landlord',
-        isTenantVerified: userData.role === 'tenant',
       }).catch(console.warn);
     }
   };
@@ -443,9 +442,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           setLivenessScore(99.4);
 
           if (userData?.uid) {
+            const hasCompleteData =
+              Boolean(userData.displayName?.trim() && userData.email?.includes('@')) &&
+              VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(String(userData.phone || '').trim()) &&
+              Boolean(idFrontPhoto && idBackPhoto);
             updateSupabaseKycStatus(userData.uid, {
               facialLivenessVerified: true,
               facialMatchScore: 99.4,
+              isLandlordVerified: hasCompleteData && userData.role === 'landlord',
+              isTenantVerified: hasCompleteData && userData.role === 'tenant',
             }).catch(console.warn);
           }
         }, 1200);

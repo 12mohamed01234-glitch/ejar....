@@ -459,7 +459,11 @@ export const MyContractsView: React.FC<MyContractsViewProps> = ({
           hasPrivateGarage: Boolean(metaApt?.houseHasPrivateGarage),
           hasGardenOrRoof: Boolean(metaApt?.houseHasGardenOrRoof),
           hasVirtualTour: Boolean(metaApt?.hasVirtualTour || metaApt?.virtualTourUrl),
-          isVerified: metaApt ? metaApt.verificationStatus === 'verified' : false,
+          isVerified: Boolean(
+            metaApt &&
+              metaApt.verificationStatus === 'verified' &&
+              metaApt.ownerId !== 'showcase_owner'
+          ),
           priceAlertActive: priceAlertApartmentIds.has(aptId),
           effectiveCommissionPct,
           avgRating,

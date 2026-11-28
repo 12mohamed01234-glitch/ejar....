@@ -857,10 +857,14 @@ export const ApartmentDetailModal: React.FC<ApartmentDetailModalProps> = ({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-bold text-slate-900">{apartment.ownerDisplayName}</span>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 shadow-xs">
-                          <BadgeCheck className="w-3.5 h-3.5 text-blue-600" />
-                          <span>{t('مالك موثق بالعلامة الزرقاء', 'Blue-Badge Verified Landlord')}</span>
-                        </span>
+                        {apartment.verificationStatus === 'verified' &&
+                          apartment.ownerId !== 'showcase_owner' &&
+                          Boolean(apartment.ownerDisplayName?.trim()) && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 shadow-xs">
+                              <BadgeCheck className="w-3.5 h-3.5 text-blue-600" />
+                              <span>{t('مالك موثق بالعلامة الزرقاء', 'Blue-Badge Verified Landlord')}</span>
+                            </span>
+                          )}
                         {onViewLandlordProfile && (
                           <button
                             type="button"

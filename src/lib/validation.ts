@@ -81,6 +81,69 @@ export type TenantCategory = 'family' | 'student' | 'corporate';
 
 export type FurnishingType = 'furnished' | 'semi_furnished' | 'unfurnished';
 export type VerificationStatus = 'pending_review' | 'verified' | 'rejected';
+export function hasCompleteBasicProfile(params: {
+  displayName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}): boolean {
+  const nameOk = Boolean(params.displayName && params.displayName.trim().length >= 3);
+  const emailOk = Boolean(params.email && params.email.includes('@'));
+  const phoneOk = Boolean(
+    params.phone && VALIDATION_LIMITS.EGYPT_PHONE_PATTERN.test(params.phone.trim())
+  );
+  return nameOk && emailOk && phoneOk;
+}
+
+export function isUserFullyVerifiedForBadge(params: {
+  displayName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  isLandlordVerified?: boolean;
+  isTenantVerified?: boolean;
+  landlordVerification?: LandlordVerificationRecord | null;
+  kycStatus?: string | null;
+  hasKycIdAndLiveness?: boolean;
+  tenantVerificationStatus?: VerificationStatus | null;
+}): boolean {
+  const effectivePhone =
+    params.phone || params.landlordVerification?.ownerPhone || null;
+
+  if (
+    !hasCompleteBasicProfile({
+      displayName: params.displayName,
+      email: params.email,
+      phone: effectivePhone,
+    })
+  ) {
+    return false;
+  }
+
+  const landlordDocsAndLivenessOk = Boolean(
+    params.landlordVerification &&
+      params.landlordVerification.nationalIdFrontUrl &&
+      params.landlordVerification.nationalIdBackUrl &&
+      params.landlordVerification.selfiePhotoUrl &&
+      (params.landlordVerification.facialMatchScore ?? 0) >= 75
+  );
+
+  const hasIdAndLiveness = Boolean(
+    landlordDocsAndLivenessOk || params.hasKycIdAndLiveness
+  );
+  if (!hasIdAndLiveness) {
+    return false;
+  }
+
+  const officiallyApproved = Boolean(
+    params.landlordVerification?.status === 'verified' ||
+      params.kycStatus === 'approved' ||
+      params.tenantVerificationStatus === 'verified' ||
+      params.isLandlordVerified ||
+      params.isTenantVerified
+  );
+
+  return officiallyApproved;
+}
+
 export type AvailabilityStatus = 'available' | 'reserved' | 'rented';
 export type PaymentMethodType =
   | 'card_meeza'

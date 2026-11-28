@@ -90,6 +90,8 @@ import {
   normalizePlatformSettings,
   normalizeRentalRequestRecord,
   normalizeWalletRecord,
+  hasCompleteBasicProfile,
+  isUserFullyVerifiedForBadge,
 } from './lib/validation';
 import { useI18n } from './lib/i18n';
 import { EjarLogo } from './components/EjarLogo';
@@ -710,16 +712,27 @@ export function App() {
     return count * 25;
   }, [userAccountData, currentUser, myLandlordVerification, myTenantVerificationData, myKycData, isProfileModalOpen]);
 
-  // Blue badge verified status: Official approval by admin, DB verification, or KYC approved
+  // Blue badge verified status: strictly requires basic profile (name, email, valid phone) + ID & live camera face match + official approval
   const isBlueVerified = useMemo(() => {
-    return Boolean(
-      myKycData?.status === 'approved' ||
-      myTenantVerification?.verificationStatus === 'verified' ||
-      userAccountData?.isTenantVerified ||
-      userAccountData?.isLandlordVerified ||
-      myLandlordVerification?.status === 'verified'
+    const kycHasIdAndLiveness = Boolean(
+      myKycData &&
+        myKycData.idFrontPhotoUrl &&
+        myKycData.idBackPhotoUrl &&
+        myKycData.selfiePhotoUrl &&
+        (myKycData.facialMatchScore ?? 0) >= 75
     );
-  }, [myKycData, myTenantVerification, userAccountData, myLandlordVerification]);
+    return isUserFullyVerifiedForBadge({
+      displayName: userAccountData?.displayName || currentUser?.displayName,
+      email: userAccountData?.email || currentUser?.email,
+      phone: userAccountData?.phone,
+      isLandlordVerified: userAccountData?.isLandlordVerified,
+      isTenantVerified: userAccountData?.isTenantVerified,
+      landlordVerification: myLandlordVerification,
+      kycStatus: myKycData?.status,
+      hasKycIdAndLiveness: kycHasIdAndLiveness,
+      tenantVerificationStatus: myTenantVerification?.verificationStatus,
+    });
+  }, [myKycData, myTenantVerification, userAccountData, currentUser, myLandlordVerification]);
 
   const showToast = useCallback((msg: string) => {
     setToastBanner(msg);
@@ -3539,7 +3552,17 @@ export function App() {
                 isBlueVerified={
                   selectedProfileUser.uid === (currentUser?.uid || userAccountData?.uid)
                     ? isBlueVerified
-                    : Boolean(('isVerified' in selectedProfileUser && selectedProfileUser.isVerified) || (selectedProfileUser as UserAccountData).isTenantVerified || (selectedProfileUser as UserAccountData).isLandlordVerified)
+                    : 'isVerified' in selectedProfileUser
+                      ? Boolean(selectedProfileUser.isVerified)
+                      : hasCompleteBasicProfile({
+                          displayName: selectedProfileUser.displayName,
+                          email: selectedProfileUser.email,
+                          phone: selectedProfileUser.phone,
+                        }) &&
+                        Boolean(
+                          ('isTenantVerified' in selectedProfileUser && selectedProfileUser.isTenantVerified) ||
+                            ('isLandlordVerified' in selectedProfileUser && selectedProfileUser.isLandlordVerified)
+                        )
                 }
                 onClose={() => setSelectedProfileUser(null)}
                 onContactUser={() => {

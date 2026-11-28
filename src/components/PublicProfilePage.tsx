@@ -320,30 +320,30 @@ export const PublicProfilePage: React.FC<PublicProfilePageProps> = ({
                 <div className="space-y-2 text-xs">
                   <div className="flex items-center justify-between bg-white p-2.5 rounded-xl border border-slate-100">
                     <span className="text-slate-700">{t('مطابقة بطاقة الرقم القومي المصرية (14 رقم)', 'Egyptian National ID (14 digits)')}</span>
-                    <span className="inline-flex items-center gap-1 font-bold text-blue-700">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                      {t('موثق', 'Verified')}
+                    <span className={`inline-flex items-center gap-1 font-bold ${verified ? 'text-blue-700' : 'text-slate-400'}`}>
+                      {verified && <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />}
+                      {verified ? t('موثق', 'Verified') : t('غير مكتمل', 'Incomplete')}
                     </span>
                   </div>
                   <div className="flex items-center justify-between bg-white p-2.5 rounded-xl border border-slate-100">
-                    <span className="text-slate-700">{t('تأكيد رقم الهاتف المحمول برمز OTP', 'Phone verified with OTP')}</span>
-                    <span className="inline-flex items-center gap-1 font-bold text-blue-700">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                      {t('موثق', 'Verified')}
+                    <span className="text-slate-700">{t('تأكيد رقم الهاتف المحمول والبيانات الأساسية', 'Verified Phone & Basic Info')}</span>
+                    <span className={`inline-flex items-center gap-1 font-bold ${verified ? 'text-blue-700' : 'text-slate-400'}`}>
+                      {verified && <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />}
+                      {verified ? t('موثق', 'Verified') : t('غير مكتمل', 'Incomplete')}
                     </span>
                   </div>
                   <div className="flex items-center justify-between bg-white p-2.5 rounded-xl border border-slate-100">
                     <span className="text-slate-700">{t('فحص حيوية الوجه البيومتري (Facial Liveness)', 'Biometric Facial Liveness')}</span>
-                    <span className="inline-flex items-center gap-1 font-bold text-blue-700">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                      {t('مطابق 99%', 'Matched')}
+                    <span className={`inline-flex items-center gap-1 font-bold ${verified ? 'text-blue-700' : 'text-slate-400'}`}>
+                      {verified && <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />}
+                      {verified ? t('مطابق', 'Matched') : t('بانتظار الكاميرا الحية', 'Pending Liveness')}
                     </span>
                   </div>
                   <div className="flex items-center justify-between bg-white p-2.5 rounded-xl border border-slate-100">
-                    <span className="text-slate-700">{t('صلاحية الحساب والشحن والتواصل', 'Account Access & Top-up Rights')}</span>
-                    <span className="inline-flex items-center gap-1 font-bold text-blue-700">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                      {t('مفعل بالكامل', 'Fully Active')}
+                    <span className="text-slate-700">{t('حالة التوثيق الرسمية على المنصة', 'Official Verification Status')}</span>
+                    <span className={`inline-flex items-center gap-1 font-bold ${verified ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {verified && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
+                      {verified ? t('معتمد ومفعل', 'Verified & Active') : t('غير موثق بعد', 'Not Verified Yet')}
                     </span>
                   </div>
                 </div>
