@@ -3297,12 +3297,12 @@ export function App() {
       >
           {/* Sticky Top Navigation Bar (Strict 3-Zone Architectural Budget) */}
           <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200">
-            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <div className="max-w-[1440px] mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
               {/* Zone 1: Brand Identity */}
               <button
                 type="button"
                 onClick={() => setActiveTab('explore')}
-                className="focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+                className="focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg shrink-0 whitespace-nowrap"
               >
                 <EjarLogo size="md" />
               </button>

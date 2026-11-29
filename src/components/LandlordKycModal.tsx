@@ -380,40 +380,66 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
   const handleSubmitFinalVerification = async () => {
     setIsSubmitting(true);
     setDocUploadError(null);
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(timeoutMessage)), ms)),
+      ]);
+
     try {
       const idCheck = validateEgyptianNationalIdStrict(nationalIdNumber);
       if (!idCheck.valid) {
         setDocUploadError(idCheck.errorAr || t('الرقم القومي المصري غير صالح.', 'Invalid Egyptian National ID.'));
-        setIsSubmitting(false);
         return;
       }
 
       if (!capturedSelfie || capturedSelfie.startsWith('data:image/svg+xml')) {
         setDocUploadError(t('يرجى التقاط صورة كاميرا حقيقية أو رفع سيلفي واضح أولاً.', 'Please capture a real selfie first.'));
-        setIsSubmitting(false);
         return;
       }
 
       let uploadedSelfieUrl = capturedSelfie || undefined;
       if (capturedSelfie && capturedSelfie.startsWith('data:')) {
         const cleanUid = (currentUserUid || nationalIdNumber || 'landlord').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const { publicUrl } = await uploadSupabaseDataUrl(
-          'kyc-documents',
-          `landlord_kyc/${cleanUid}_selfie_${Date.now()}.jpg`,
-          capturedSelfie
+        const { publicUrl } = await withTimeout(
+          uploadSupabaseDataUrl(
+            'kyc-documents',
+            `landlord_kyc/${cleanUid}_selfie_${Date.now()}.jpg`,
+            capturedSelfie
+          ),
+          15000,
+          t('انتهت مهلة رفع صورة التحقق. تأكد من سرعة الإنترنت وحاول مجدداً.', 'Selfie upload timed out. Please check your connection and retry.')
         );
         uploadedSelfieUrl = publicUrl;
       }
 
       const analysis =
         ocrAnalysisResult ||
-        (await analyzeKycWithServerOcr({
-          idFrontDataUrl: idFrontPreviewDataUrl,
-          selfieDataUrl: capturedSelfie,
-          inputName: fullName.trim(),
-          nationalIdNumber: idCheck.normalized,
-          usedLiveCamera: usedLiveCameraCapture,
-        }));
+        (await withTimeout(
+          analyzeKycWithServerOcr({
+            idFrontDataUrl: idFrontPreviewDataUrl,
+            selfieDataUrl: capturedSelfie,
+            inputName: fullName.trim(),
+            nationalIdNumber: idCheck.normalized,
+            usedLiveCamera: usedLiveCameraCapture,
+          }),
+          12000,
+          t('تعذر إكمال الفحص الآلي في الوقت المحدد.', 'Automatic verification timed out.')
+        ).catch(() => ({
+          ocrAvailable: false,
+          isRealEgyptianId: false,
+          extractedName: '',
+          extractedNationalId: '',
+          nameMatched: false,
+          nameMatchRatio: 0,
+          nationalIdMatched: false,
+          faceMatchScore: 0,
+          autoApproved: false,
+          recommendedStatus: 'pending_review' as const,
+          reasonAr: 'تم استلام المستندات وصورة التحقق — تم تحويل الطلب للمراجعة اليدوية من الإدارة.',
+          reasonEn: 'Documents received and queued for manual admin review.',
+        })));
 
       const basicProfileComplete = hasCompleteBasicProfile({
         displayName: fullName.trim(),
@@ -443,26 +469,30 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
           : analysis.reasonAr;
 
       if (currentUserUid) {
-        await updateSupabaseKycStatus(currentUserUid, {
-          isLandlordVerified: finalStatus === 'verified',
-          isTenantVerified: finalStatus === 'verified',
-          nationalIdNumber: idCheck.normalized,
-          nationalIdFrontUrl: nationalIdFront || undefined,
-          nationalIdBackUrl: nationalIdBack || undefined,
-          ownershipDocUrl: deedDoc || undefined,
-          selfiePhotoUrl: uploadedSelfieUrl,
-          kycStatus: finalStatus,
-          kycReviewNote: reviewReason,
-          kycOcrSummary: {
-            ocrAvailable: analysis.ocrAvailable,
-            extractedName: analysis.extractedName,
-            extractedNationalId: analysis.extractedNationalId,
-            nameMatched: analysis.nameMatched,
-            reasonAr: reviewReason,
-          },
-          facialLivenessVerified: usedLiveCameraCapture,
-          facialMatchScore: analysis.faceMatchScore || facialMatchScore || 75,
-        }).catch(() => undefined);
+        await withTimeout(
+          updateSupabaseKycStatus(currentUserUid, {
+            isLandlordVerified: finalStatus === 'verified',
+            isTenantVerified: finalStatus === 'verified',
+            nationalIdNumber: idCheck.normalized,
+            nationalIdFrontUrl: nationalIdFront || undefined,
+            nationalIdBackUrl: nationalIdBack || undefined,
+            ownershipDocUrl: deedDoc || undefined,
+            selfiePhotoUrl: uploadedSelfieUrl,
+            kycStatus: finalStatus,
+            kycReviewNote: reviewReason,
+            kycOcrSummary: {
+              ocrAvailable: analysis.ocrAvailable,
+              extractedName: analysis.extractedName,
+              extractedNationalId: analysis.extractedNationalId,
+              nameMatched: analysis.nameMatched,
+              reasonAr: reviewReason,
+            },
+            facialLivenessVerified: usedLiveCameraCapture,
+            facialMatchScore: analysis.faceMatchScore || facialMatchScore || 0,
+          }),
+          12000,
+          t('انتهت مهلة حفظ حالة التوثيق في قاعدة البيانات.', 'Saving verification status timed out.')
+        );
       }
 
       const record: LandlordVerificationRecord = {
@@ -478,7 +508,7 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
         ownershipDocUrl: deedDoc || undefined,
         ownershipDocType: deedType,
         selfiePhotoUrl: uploadedSelfieUrl,
-        facialMatchScore: analysis.faceMatchScore || facialMatchScore || 75,
+        facialMatchScore: analysis.faceMatchScore || facialMatchScore || 0,
         submittedAtMs: Date.now(),
         verifiedAtMs: finalStatus === 'verified' ? Date.now() : undefined,
         rejectionReason: finalStatus === 'pending_review' ? reviewReason : undefined,
@@ -493,14 +523,18 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
       };
 
       setSubmissionReviewReason(reviewReason);
-      await onCompleteVerification(record);
+      await withTimeout(
+        onCompleteVerification(record),
+        12000,
+        t('انتهت مهلة تحديث الجلسة المحلية.', 'Session update timed out.')
+      ).catch(() => undefined);
       setCurrentStep(finalStatus === 'verified' ? 'approved_badge' : 'pending_review_notice');
     } catch (err) {
       console.error('[LandlordKycModal] Final verification upload/save failed:', err);
       setDocUploadError(
         err instanceof Error
           ? err.message
-          : t('فشل رفع أو حفظ بيانات التوثيق.', 'Failed to upload or save verification data.')
+          : t('فشل رفع أو حفظ بيانات التوثيق. يرجى المحاولة مرة أخرى.', 'Failed to upload or save verification data.')
       );
     } finally {
       setIsSubmitting(false);
@@ -1221,19 +1255,19 @@ export const LandlordKycModal: React.FC<LandlordKycModalProps> = ({
 
                 <button
                   type="button"
-                  disabled={!capturedSelfie || facialMatchScore === 0 || isSubmitting}
+                  disabled={!capturedSelfie || isSubmitting}
                   onClick={handleSubmitFinalVerification}
-                  className="px-8 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-2 transition-all shadow-md shadow-emerald-600/20"
+                  className="px-6 sm:px-8 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-2 transition-all shadow-md shadow-emerald-600/20"
                 >
                   {isSubmitting ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>{t('جاري حفظ واعتماد التوثيق...', 'Saving Verification...')}</span>
+                      <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                      <span>{t('جاري الإرسال...', 'Submitting...')}</span>
                     </>
                   ) : (
                     <>
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>{t('اعتماد التوثيق ومنح الشارة الموثقة', 'Submit & Award Verified Badge')}</span>
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>{t('إرسال واعتماد التوثيق', 'Submit Verification')}</span>
                     </>
                   )}
                 </button>

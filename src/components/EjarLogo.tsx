@@ -31,7 +31,7 @@ export const EjarLogo: React.FC<EjarLogoProps> = ({
       ? 'w-12 h-12'
       : size === 'xl'
       ? 'w-14 h-14'
-      : 'w-10 h-10';
+      : 'w-8 h-8 sm:w-10 sm:h-10';
 
   const wordmarkSize =
     size === 'xs'
@@ -42,10 +42,10 @@ export const EjarLogo: React.FC<EjarLogoProps> = ({
       ? 'text-2xl sm:text-3xl'
       : size === 'xl'
       ? 'text-3xl sm:text-4xl'
-      : 'text-xl sm:text-2xl';
+      : 'text-base sm:text-xl lg:text-2xl';
 
   return (
-    <span className={`inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 select-none ${className}`}>
+    <span className={`inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 select-none ${className}`}>
       {/* Official Unified Ejar Egypt Emblem */}
       <img
         src={BRAND_LOGO_SRC}
@@ -55,9 +55,9 @@ export const EjarLogo: React.FC<EjarLogoProps> = ({
 
       {/* Unified Wordmark */}
       {showWordmark && (
-        <div className="flex flex-col text-start leading-none">
+        <div className="flex flex-col text-start leading-none whitespace-nowrap">
           <span
-            className={`font-display ${wordmarkSize} font-black tracking-tight ${
+            className={`font-display ${wordmarkSize} font-black tracking-tight whitespace-nowrap ${
               light ? 'text-white' : 'text-slate-900'
             }`}
           >
