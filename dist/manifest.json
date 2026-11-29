@@ -1,0 +1,28 @@
+{
+  "name": "إيجار مصر | Ejar Egypt — منصة العقارات والضمان",
+  "short_name": "إيجار | Ejar",
+  "description": "منصة إيجار العقارية الموثقة في جميع محافظات مصر عبر الخريطة التفاعلية مع توثيق الملكية والهوية ونظام الضمان المالي.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "dir": "rtl",
+  "lang": "ar",
+  "theme_color": "#1d4ed8",
+  "background_color": "#ffffff",
+  "categories": ["business", "lifestyle", "navigation"],
+  "icons": [
+    {
+      "src": "/ejar-logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/ejar-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}
