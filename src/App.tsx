@@ -46,6 +46,7 @@ import {
   OperationType,
   PLATFORM_ADMIN_EMAIL,
   isPlatformAdminEmail,
+  setVerifiedAdminSessionEmail,
   probePublicFirestoreConnection,
   publicDb,
   TOKEN_SERVICE_CONSOLE_URL,
@@ -168,6 +169,7 @@ import {
   checkSupabaseConnection,
   fetchSupabaseBannedUsers,
   banSupabaseUser,
+  setAdminSessionToken,
   SupabaseHealth,
   emptyWallet,
 } from './lib/supabase';
@@ -723,6 +725,7 @@ export function App() {
   const [isLandlordKycModalOpen, setIsLandlordKycModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [profileModalTab, setProfileModalTab] = useState<'profile' | 'kyc'>('profile');
   const [isTenantVerificationModalOpen, setIsTenantVerificationModalOpen] = useState(false);
   const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState(false);
 
@@ -961,9 +964,9 @@ export function App() {
             'You must be verified with the Blue Badge to deposit or top up your wallet.'
           )
         );
-        setIsProfileModalOpen(false);
         setIsWalletModalOpen(false);
-        setActiveTab('kyc');
+        setProfileModalTab('kyc');
+        setIsProfileModalOpen(true);
         return;
       }
       const activeUid = userAccountData?.uid || currentUser?.uid;
@@ -2645,6 +2648,8 @@ export function App() {
         localStorage.removeItem('ejar_custom_user');
         localStorage.removeItem('ejar_custom_photo');
       } catch {}
+      setAdminSessionToken(null);
+      setVerifiedAdminSessionEmail(null);
       setCurrentUser(null);
       setUserAccountData(null);
       setSessionTokenReady(false);
@@ -3408,7 +3413,10 @@ export function App() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsProfileModalOpen(true)}
+                      onClick={() => {
+                        setProfileModalTab('profile');
+                        setIsProfileModalOpen(true);
+                      }}
                       className="inline-flex items-center gap-2.5 p-1.5 pe-3 text-xs font-semibold text-slate-800 bg-white hover:bg-blue-50/70 border border-slate-200 hover:border-blue-300 rounded-xl transition-all shadow-xs group"
                       title={t('فتح لوحة الحساب الشخصي، المحفظة والتوثيق', 'Open Account Hub, Wallet & Verification')}
                     >
@@ -3448,7 +3456,7 @@ export function App() {
                               }`}
                             >
                               {profileCompletionPct === 100
-                                ? t('100% موثق ✨', '100% Verified ✨')
+                                ? t('قيد المراجعة', 'Pending Review')
                                 : `${profileCompletionPct}% ${t('مكتمل', 'done')}`}
                             </span>
                           )}
@@ -4010,7 +4018,8 @@ export function App() {
                       )
                     );
                     setSelectedProfileUser(null);
-                    setActiveTab('kyc');
+                    setProfileModalTab('kyc');
+                    setIsProfileModalOpen(true);
                     return;
                   }
                   const userApt = mergedExploreApartments.find((a) => a.ownerId === selectedProfileUser.uid) || mergedExploreApartments[0];
@@ -4364,7 +4373,11 @@ export function App() {
             wallet={wallet}
             landlordVerification={myLandlordVerification}
             isBlueVerified={isBlueVerified}
-            onClose={() => setIsProfileModalOpen(false)}
+            initialTab={profileModalTab}
+            onClose={() => {
+              setIsProfileModalOpen(false);
+              setProfileModalTab('profile');
+            }}
             onDepositWallet={handleWalletDeposit}
             onApproveDeposit={handleApproveDeposit}
             onSignOut={handleSignOut}

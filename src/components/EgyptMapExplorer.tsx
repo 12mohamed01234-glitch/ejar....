@@ -576,6 +576,9 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
 
   const handleClearDestination = useCallback(() => {
     setActiveDestination(null);
+    setNearMeActive(false);
+    setNearMeCoords(null);
+    setNearMeError(null);
     setSelectedGovernorate('all');
     setSelectedPinId(null);
     setActiveClusterKey(null);
@@ -793,6 +796,10 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
     setMinBathrooms('all');
     setMinAreaSqmInput('');
     setActiveDestination(null);
+    setNearMeActive(false);
+    setNearMeCoords(null);
+    setNearMeError(null);
+    setNearMeRadiusKm(10);
     setFilterByMapBounds(false);
     setSelectedPinId(null);
     setActiveClusterKey(null);
@@ -927,21 +934,12 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
       return true;
     });
 
-    if (activeDestination) {
+    const sortOrigin = nearMeActive && nearMeCoords ? nearMeCoords : activeDestination;
+    if (sortOrigin) {
       return [...list].sort(
         (a, b) =>
-          calculateDistanceKm(
-            activeDestination.lat,
-            activeDestination.lng,
-            a.lat,
-            a.lng
-          ) -
-          calculateDistanceKm(
-            activeDestination.lat,
-            activeDestination.lng,
-            b.lat,
-            b.lng
-          )
+          calculateDistanceKm(sortOrigin.lat, sortOrigin.lng, a.lat, a.lng) -
+          calculateDistanceKm(sortOrigin.lat, sortOrigin.lng, b.lat, b.lng)
       );
     }
 
@@ -1046,6 +1044,11 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
       if (minBathrooms === '2plus' && apt.bathrooms < 2) continue;
       if (minBathrooms === '3plus' && apt.bathrooms < 3) continue;
       if (minAreaVal !== null && !Number.isNaN(minAreaVal) && apt.areaSqm < minAreaVal) continue;
+      if (nearMeActive && nearMeCoords && nearMeRadiusKm !== 'all') {
+        if (calculateDistanceKm(nearMeCoords.lat, nearMeCoords.lng, apt.lat, apt.lng) > nearMeRadiusKm) {
+          continue;
+        }
+      }
 
       if (
         applyBounds &&
@@ -1080,6 +1083,9 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
     requireDailyBooking,
     minBathrooms,
     minAreaSqmInput,
+    nearMeActive,
+    nearMeCoords,
+    nearMeRadiusKm,
     filterByMapBounds,
     showMapPanel,
     mapBounds,
@@ -3022,13 +3028,9 @@ export const EgyptMapExplorer: React.FC<EgyptMapExplorerProps> = ({
                 const isBusy = togglingFavoriteId === apt.id;
                 const isHighlighted = selectedPinId === apt.id;
                 const isUltraDenseMobile = isMobileViewport && mobileCols === 3;
-                const distanceKm = activeDestination
-                  ? calculateDistanceKm(
-                    activeDestination.lat,
-                    activeDestination.lng,
-                    apt.lat,
-                    apt.lng
-                  )
+                const distRef = nearMeActive && nearMeCoords ? nearMeCoords : activeDestination;
+                const distanceKm = distRef
+                  ? calculateDistanceKm(distRef.lat, distRef.lng, apt.lat, apt.lng)
                   : null;
 
                 return (

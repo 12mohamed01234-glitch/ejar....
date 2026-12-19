@@ -19,7 +19,7 @@ const VALID_GOVERNORATE_CODES = new Set([
  * - Normalizes Arabic/Hindi digits
  * - Validates century digit (2 = 1900s, 3 = 2000s)
  * - Validates logical YYMMDD birth date & realistic adult age (18..105)
- * - Validates official governorate code
+ * - Validates official  governorate code
  */
 export function validateEgyptianNationalIdStrict(raw: string): NationalIdValidationResult {
   const normalized = normalizeArabicDigits(String(raw || '')).replace(/\D/g, '');

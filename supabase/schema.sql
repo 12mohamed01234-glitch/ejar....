@@ -24,9 +24,35 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   kyc_ocr_summary JSONB,
   facial_liveness_verified BOOLEAN NOT NULL DEFAULT false,
   facial_match_score NUMERIC DEFAULT 0,
+  is_admin BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Idempotent column upgrades for pre-existing `profiles` tables
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS selfie_photo_url TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS kyc_status TEXT NOT NULL DEFAULT 'unverified';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS kyc_review_note TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS kyc_ocr_summary JSONB;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS facial_liveness_verified BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS facial_match_score NUMERIC DEFAULT 0;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+
+-- Helper function MUST be created before any RLS policy references it
+CREATE OR REPLACE FUNCTION public.is_admin_user()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()::text
+      AND is_admin = true
+  );
+$$;
 
 -- 2. APARTMENTS & PROPERTIES TABLE
 CREATE TABLE IF NOT EXISTS public.apartments (
@@ -124,13 +150,22 @@ ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public profiles read" ON public.profiles;
 DROP POLICY IF EXISTS "Users and admins read own or managed profiles" ON public.profiles;
 CREATE POLICY "Users and admins read own or managed profiles" ON public.profiles
-  FOR SELECT USING (auth.uid()::text = id OR public.is_admin_user());
+  FOR SELECT USING (
+    auth.uid()::text = id
+    OR public.is_admin_user()
+    OR id IN ('__platform_settings__', '__banned_users__')
+  );
 DROP POLICY IF EXISTS "Public profiles write" ON public.profiles;
+DROP POLICY IF EXISTS "Authenticated users manage own profile" ON public.profiles;
 CREATE POLICY "Authenticated users manage own profile" ON public.profiles
   FOR ALL USING (auth.uid()::text = id) WITH CHECK (auth.uid()::text = id);
+DROP POLICY IF EXISTS "Admins manage all profiles" ON public.profiles;
+CREATE POLICY "Admins manage all profiles" ON public.profiles
+  FOR ALL USING (public.is_admin_user()) WITH CHECK (public.is_admin_user());
 
 -- Safe public view (non-PII fields only: excludes email, phone, national_id, KYC URLs)
-CREATE OR REPLACE VIEW public.public_profiles AS
+DROP VIEW IF EXISTS public.public_profiles;
+CREATE VIEW public.public_profiles AS
 SELECT
   id,
   display_name,
@@ -138,7 +173,9 @@ SELECT
   photo_url,
   is_landlord_verified,
   is_tenant_verified,
-  created_at
+  created_at,
+  kyc_status,
+  is_admin
 FROM public.profiles;
 
 GRANT SELECT ON public.public_profiles TO anon, authenticated;
@@ -146,29 +183,41 @@ GRANT SELECT ON public.public_profiles TO anon, authenticated;
 DROP POLICY IF EXISTS "Public apartments read" ON public.apartments;
 CREATE POLICY "Public apartments read" ON public.apartments FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Public apartments write" ON public.apartments;
+DROP POLICY IF EXISTS "Authenticated owners manage own apartments" ON public.apartments;
 CREATE POLICY "Authenticated owners manage own apartments" ON public.apartments
-  FOR ALL USING (auth.uid() = owner_id) WITH CHECK (auth.uid() = owner_id);
+  FOR ALL USING (auth.uid()::text = owner_id) WITH CHECK (auth.uid()::text = owner_id);
 
 DROP POLICY IF EXISTS "Public bookings read" ON public.bookings;
 CREATE POLICY "Public bookings read" ON public.bookings FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Public bookings write" ON public.bookings;
+DROP POLICY IF EXISTS "Authenticated users manage own bookings" ON public.bookings;
 CREATE POLICY "Authenticated users manage own bookings" ON public.bookings
-  FOR ALL USING (auth.uid() = tenant_id OR auth.uid() = landlord_id)
-  WITH CHECK (auth.uid() = tenant_id OR auth.uid() = landlord_id);
+  FOR ALL USING (auth.uid()::text = tenant_id OR auth.uid()::text = landlord_id)
+  WITH CHECK (auth.uid()::text = tenant_id OR auth.uid()::text = landlord_id);
 
 DROP POLICY IF EXISTS "Public wallets read" ON public.wallets;
 DROP POLICY IF EXISTS "Public wallets write" ON public.wallets;
+DROP POLICY IF EXISTS "Authenticated users read own wallet" ON public.wallets;
+DROP POLICY IF EXISTS "Authenticated users manage own wallet" ON public.wallets;
+DROP POLICY IF EXISTS "Admins manage all wallets" ON public.wallets;
 CREATE POLICY "Authenticated users read own wallet" ON public.wallets
-  FOR SELECT USING (auth.uid() = user_id);
+  FOR SELECT USING (auth.uid()::text = user_id OR public.is_admin_user());
 CREATE POLICY "Authenticated users manage own wallet" ON public.wallets
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+  FOR ALL USING (auth.uid()::text = user_id) WITH CHECK (auth.uid()::text = user_id);
+CREATE POLICY "Admins manage all wallets" ON public.wallets
+  FOR ALL USING (public.is_admin_user()) WITH CHECK (public.is_admin_user());
 
 DROP POLICY IF EXISTS "Public transactions read" ON public.wallet_transactions;
 DROP POLICY IF EXISTS "Public transactions write" ON public.wallet_transactions;
+DROP POLICY IF EXISTS "Authenticated users read own transactions" ON public.wallet_transactions;
+DROP POLICY IF EXISTS "Authenticated users manage own transactions" ON public.wallet_transactions;
+DROP POLICY IF EXISTS "Admins manage all transactions" ON public.wallet_transactions;
 CREATE POLICY "Authenticated users read own transactions" ON public.wallet_transactions
-  FOR SELECT USING (auth.uid() = user_id);
+  FOR SELECT USING (auth.uid()::text = user_id OR public.is_admin_user());
 CREATE POLICY "Authenticated users manage own transactions" ON public.wallet_transactions
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+  FOR ALL USING (auth.uid()::text = user_id) WITH CHECK (auth.uid()::text = user_id);
+CREATE POLICY "Admins manage all transactions" ON public.wallet_transactions
+  FOR ALL USING (public.is_admin_user()) WITH CHECK (public.is_admin_user());
 
 -- INDEXES FOR MAXIMUM QUERY SPEED
 CREATE INDEX IF NOT EXISTS idx_apartments_gov ON public.apartments(governorate);
@@ -257,18 +306,6 @@ END $$;
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.bookings;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.payments;
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER PUBLICATION supabase_realtime ADD TABLE public.electronic_contracts;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
@@ -405,6 +442,8 @@ ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public payments read" ON public.payments;
 DROP POLICY IF EXISTS "Public payments write" ON public.payments;
+DROP POLICY IF EXISTS "Public payments insert" ON public.payments;
+DROP POLICY IF EXISTS "Public payments update" ON public.payments;
 CREATE POLICY "Public payments read" ON public.payments FOR SELECT USING (true);
 CREATE POLICY "Public payments insert" ON public.payments FOR INSERT WITH CHECK (true);
 CREATE POLICY "Public payments update" ON public.payments FOR UPDATE USING (true) WITH CHECK (true);
@@ -417,23 +456,7 @@ CREATE INDEX IF NOT EXISTS idx_payments_apt ON public.payments(apartment_id);
 CREATE INDEX IF NOT EXISTS idx_payments_ref ON public.payments(reference_code);
 
 -- 8. SECURE ADMIN ROLE VIA SUPABASE AUTH / RLS (No hardcoded frontend passwords)
-ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
-
--- Helper function: checks whether the current Supabase Auth user is an approved platform admin
-CREATE OR REPLACE FUNCTION public.is_admin_user()
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.profiles
-    WHERE id = auth.uid()::text
-      AND is_admin = true
-  );
-$$;
+-- (`is_admin` column and `public.is_admin_user()` helper are already created at the top before RLS policies)
 
 -- Prevent clients from self-promoting to is_admin = true via REST upsert/update
 CREATE OR REPLACE FUNCTION public.prevent_client_admin_escalation()
@@ -592,8 +615,11 @@ AS $$
 DECLARE
   apt_cat TEXT;
   apt_monthly NUMERIC;
+  apt_daily NUMERIC;
+  apt_bed NUMERIC;
   apt_rate NUMERIC;
   effective_rate NUMERIC;
+  base_rent NUMERIC;
   tenant_fee NUMERIC;
   landlord_fee NUMERIC;
   expected_online_total NUMERIC;
@@ -603,22 +629,33 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  SELECT category, monthly_rent_egp, commission_rate_pct
-  INTO apt_cat, apt_monthly, apt_rate
+  SELECT category, monthly_rent_egp, daily_rate_egp, student_price_per_bed_egp, commission_rate_pct
+  INTO apt_cat, apt_monthly, apt_daily, apt_bed, apt_rate
   FROM public.apartments
   WHERE id = NEW.apartment_id;
 
-  IF FOUND AND apt_monthly > 0 THEN
-    effective_rate := public.resolve_effective_commission_pct(apt_cat, apt_rate);
-    tenant_fee := ROUND(apt_monthly * (effective_rate / 100.0));
-    landlord_fee := ROUND(apt_monthly * (effective_rate / 100.0));
-    expected_online_total := tenant_fee + landlord_fee;
-    expected_landlord_remaining := GREATEST(0, apt_monthly - landlord_fee);
-
-    IF expected_online_total > 0 AND (COALESCE(NEW.amount_egp, 0) <= 0 OR NEW.amount_egp < expected_online_total - 2) THEN
-      NEW.amount_egp := expected_online_total;
+  IF FOUND THEN
+    -- Respect daily rate for hotels and per-bed rate for student housing if total_rent_egp matches
+    IF apt_cat = 'hotel_room' AND apt_daily > 0 AND ABS(COALESCE(NEW.total_rent_egp, 0) - apt_daily) <= 5 THEN
+      base_rent := apt_daily;
+    ELSIF apt_cat = 'student_housing' AND apt_bed > 0 AND COALESCE(NEW.total_rent_egp, 0) >= apt_bed AND COALESCE(NEW.total_rent_egp, 0) <= apt_monthly THEN
+      base_rent := NEW.total_rent_egp;
+    ELSE
+      base_rent := apt_monthly;
     END IF;
-    NEW.landlord_remaining_egp := expected_landlord_remaining;
+
+    IF base_rent > 0 THEN
+      effective_rate := public.resolve_effective_commission_pct(apt_cat, apt_rate);
+      tenant_fee := ROUND(base_rent * (effective_rate / 100.0));
+      landlord_fee := ROUND(base_rent * (effective_rate / 100.0));
+      expected_online_total := tenant_fee + landlord_fee;
+      expected_landlord_remaining := GREATEST(0, base_rent - landlord_fee);
+
+      IF expected_online_total > 0 AND (COALESCE(NEW.amount_egp, 0) <= 0 OR NEW.amount_egp < expected_online_total - 2) THEN
+        NEW.amount_egp := expected_online_total;
+      END IF;
+      NEW.landlord_remaining_egp := expected_landlord_remaining;
+    END IF;
   END IF;
 
   RETURN NEW;
@@ -673,3 +710,17 @@ CREATE POLICY "Parties update contracts" ON public.electronic_contracts
     OR auth.uid()::text = landlord_id
     OR public.is_admin_user()
   );
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.electronic_contracts TO anon, authenticated;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.payments;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.electronic_contracts;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

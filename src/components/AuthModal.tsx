@@ -42,7 +42,7 @@ import {
   isPlatformAdminEmail,
   setVerifiedAdminSessionEmail,
 } from '../lib/firebase';
-import { supabase, upsertSupabaseProfile, getSupabaseProfile, getSupabaseProfileByEmail } from '../lib/supabase';
+import { supabase, upsertSupabaseProfile, getSupabaseProfile, getSupabaseProfileByEmail, setAdminSessionToken } from '../lib/supabase';
 
 export type UserRole = 'landlord' | 'tenant';
 
@@ -321,6 +321,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         const j = (await resp.json().catch(() => ({}))) as {
           ok?: boolean;
           isAdminEmail?: boolean;
+          adminToken?: string;
           error?: string;
         };
         if (typeof j.isAdminEmail === 'boolean') {
@@ -328,6 +329,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
         if (resp.ok && j.ok) {
           serverAdminVerified = true;
+          if (j.adminToken) {
+            setAdminSessionToken(j.adminToken);
+          }
         } else if (resp.status === 401 && serverSaysIsAdmin) {
           setErrorMsg(
             t(
@@ -365,6 +369,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             );
             return;
           }
+        } else {
+          // Best-effort Supabase Auth sign-in in case the admin also has a Supabase Auth account
+          void supabase.auth.signInWithPassword({ email: trimmedEmail, password }).catch(() => undefined);
         }
 
         const adminUserData: UserAccountData = {
@@ -376,6 +383,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           photoUrl: `https://api.dicebear.com/7.x/initials/svg?seed=Admin&backgroundColor=0f766e`,
           isLandlordVerified: true,
           isTenantVerified: true,
+          kycStatus: 'verified',
+          isAdmin: true,
           createdAtMs: 1704067200000,
         };
 
@@ -387,7 +396,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         } catch {}
         setVerifiedAdminSessionEmail(trimmedEmail);
 
-        await upsertSupabaseProfile(adminUserData);
+        await upsertSupabaseProfile(adminUserData).catch(() => undefined);
         onSuccess(adminUserData);
         onClose();
         return;

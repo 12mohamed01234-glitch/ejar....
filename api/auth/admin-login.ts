@@ -85,10 +85,24 @@ export default async function handler(
       });
     }
 
+    const signingSecret = (process.env.ADMIN_SESSION_SECRET || adminPassword).trim();
+    const payloadJson = JSON.stringify({
+      email: adminEmail,
+      iat: Date.now(),
+      exp: Date.now() + 24 * 60 * 60 * 1000,
+    });
+    const payloadB64 = Buffer.from(payloadJson, 'utf8').toString('base64url');
+    const sigHex = crypto
+      .createHmac('sha256', signingSecret)
+      .update(payloadB64)
+      .digest('hex');
+    const adminToken = `${payloadB64}.${sigHex}`;
+
     return sendJson(res, 200, {
       ok: true,
       isAdminEmail: true,
       email: adminEmail,
+      adminToken,
     });
   } catch {
     return sendJson(res, 400, { ok: false, error: 'Invalid request' });

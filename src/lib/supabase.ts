@@ -619,19 +619,82 @@ export interface AdminKycProfileRecord {
   updatedAtMs: number;
 }
 
+const ADMIN_TOKEN_STORAGE_KEY = 'ejar_admin_session_token';
+
+export function setAdminSessionToken(token: string | null): void {
+  try {
+    if (token) {
+      sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    } else {
+      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function getAdminSessionToken(): string | null {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+async function callAdminBridge<T extends Record<string, unknown>>(
+  payload: Record<string, unknown>
+): Promise<{ handled: boolean; data?: T; error?: string }> {
+  const token = getAdminSessionToken();
+  if (!token) return { handled: false };
+  try {
+    const resp = await fetch('/api/admin/action', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = (await resp.json().catch(() => ({}))) as T & {
+      ok?: boolean;
+      fallbackToClient?: boolean;
+      error?: string;
+    };
+    if (resp.ok && json.ok) {
+      return { handled: true, data: json };
+    }
+    if (json.fallbackToClient || resp.status === 404 || resp.status === 503) {
+      return { handled: false };
+    }
+    return { handled: true, error: json.error || `HTTP ${resp.status}` };
+  } catch {
+    return { handled: false };
+  }
+}
+
 export async function fetchSupabaseKycReviewQueue(): Promise<AdminKycProfileRecord[]> {
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .neq('id', '__platform_settings__')
-      .order('updated_at', { ascending: false })
-      .limit(200);
+    let rawRows: Array<Record<string, unknown>> | null = null;
+    const bridgeRes = await callAdminBridge<{ rows?: Array<Record<string, unknown>> }>({
+      action: 'kyc_queue',
+    });
+    if (bridgeRes.handled && Array.isArray(bridgeRes.data?.rows)) {
+      rawRows = bridgeRes.data.rows;
+    }
 
-    if (error || !Array.isArray(data)) return [];
+    if (!rawRows) {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .neq('id', '__platform_settings__')
+        .neq('id', '__banned_users__')
+        .order('updated_at', { ascending: false })
+        .limit(200);
+
+      if (error || !Array.isArray(data)) return [];
+      rawRows = data as Array<Record<string, unknown>>;
+    }
 
     const mapped = await Promise.all(
-      data
+      rawRows
         .filter((row: Record<string, unknown>) => {
           const rowEmail = String(row.email || '');
           if (Boolean(row.is_admin) || isPlatformAdminEmail(rowEmail)) {
@@ -711,12 +774,26 @@ export async function fetchSupabaseKycReviewQueue(): Promise<AdminKycProfileReco
 export async function fetchPublicVerifiedUserIds(): Promise<Set<string>> {
   const verified = new Set<string>();
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id, email, is_admin, kyc_status, is_landlord_verified, is_tenant_verified')
+    let rows: Array<Record<string, unknown>> | null = null;
+    const { data: viewData, error: viewErr } = await supabase
+      .from('public_profiles')
+      .select('id, is_admin, kyc_status, is_landlord_verified, is_tenant_verified')
       .neq('id', '__platform_settings__');
-    if (error || !Array.isArray(data)) return verified;
-    data.forEach((row: Record<string, unknown>) => {
+
+    if (!viewErr && Array.isArray(viewData)) {
+      rows = viewData as Array<Record<string, unknown>>;
+    } else {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, email, is_admin, kyc_status, is_landlord_verified, is_tenant_verified')
+        .neq('id', '__platform_settings__');
+      if (!error && Array.isArray(data)) {
+        rows = data as Array<Record<string, unknown>>;
+      }
+    }
+
+    if (!rows) return verified;
+    rows.forEach((row: Record<string, unknown>) => {
       const uid = String(row.id || '');
       const email = String(row.email || '');
       if (
@@ -725,7 +802,7 @@ export async function fetchPublicVerifiedUserIds(): Promise<Set<string>> {
           Boolean(row.is_landlord_verified) ||
           Boolean(row.is_tenant_verified) ||
           Boolean(row.is_admin) ||
-          isPlatformAdminEmail(email))
+          (email && isPlatformAdminEmail(email)))
       ) {
         verified.add(uid);
       }
@@ -739,6 +816,19 @@ export async function adminReviewSupabaseKycProfile(
   decision: 'verified' | 'rejected',
   reviewNote: string
 ): Promise<void> {
+  const bridgeRes = await callAdminBridge({
+    action: 'kyc_review',
+    userId,
+    decision,
+    reviewNote,
+  });
+  if (bridgeRes.handled) {
+    if (bridgeRes.error) {
+      throw new Error(bridgeRes.error);
+    }
+    return;
+  }
+
   const isApproved = decision === 'verified';
   const payload = {
     kyc_status: decision,
@@ -1028,6 +1118,9 @@ export async function saveSupabasePlatformSettings(
     const jsonStr = JSON.stringify(settings);
     setLocal('platform_settings', settings);
 
+    const bridgeRes = await callAdminBridge({ action: 'save_settings', settingsJson: jsonStr });
+    if (bridgeRes.handled && !bridgeRes.error) return;
+
     const { error } = await supabase.from('profiles').upsert(
       {
         id: '__platform_settings__',
@@ -1076,6 +1169,14 @@ export async function banSupabaseUser(record: BannedUserRecord): Promise<BannedU
   setLocal('banned_users', nextList);
 
   try {
+    const bansJson = JSON.stringify(nextList);
+    const bridgeRes = await callAdminBridge({
+      action: 'save_bans',
+      bansJson,
+      hideOwnerId: record.hideListings ? record.userId : undefined,
+    });
+    if (bridgeRes.handled && !bridgeRes.error) return nextList;
+
     // 1. Save ban list into Supabase profiles config row
     await supabase.from('profiles').upsert(
       {
@@ -1084,7 +1185,7 @@ export async function banSupabaseUser(record: BannedUserRecord): Promise<BannedU
         display_name: 'Platform Banned Users',
         phone: '01000000001',
         role: 'tenant',
-        ownership_doc_url: JSON.stringify(nextList),
+        ownership_doc_url: bansJson,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'id' }
@@ -1108,6 +1209,10 @@ export async function unbanSupabaseUser(userId: string): Promise<BannedUserRecor
   setLocal('banned_users', nextList);
 
   try {
+    const bansJson = JSON.stringify(nextList);
+    const bridgeRes = await callAdminBridge({ action: 'save_bans', bansJson });
+    if (bridgeRes.handled && !bridgeRes.error) return nextList;
+
     await supabase.from('profiles').upsert(
       {
         id: '__banned_users__',
@@ -1115,7 +1220,7 @@ export async function unbanSupabaseUser(userId: string): Promise<BannedUserRecor
         display_name: 'Platform Banned Users',
         phone: '01000000001',
         role: 'tenant',
-        ownership_doc_url: JSON.stringify(nextList),
+        ownership_doc_url: bansJson,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'id' }
@@ -1579,6 +1684,18 @@ export async function updateSupabasePaymentStatus(
     bookingId?: string;
   }
 ): Promise<void> {
+  const bridgeRes = await callAdminBridge({
+    action: 'payment_decision',
+    paymentId,
+    status: updates.status,
+    bookingStatus: updates.bookingStatus,
+    bookingId: updates.bookingId,
+  });
+  if (bridgeRes.handled) {
+    if (bridgeRes.error) throw new Error(bridgeRes.error);
+    return;
+  }
+
   const payload: Record<string, unknown> = {
     status: updates.status,
     booking_status: updates.bookingStatus,
